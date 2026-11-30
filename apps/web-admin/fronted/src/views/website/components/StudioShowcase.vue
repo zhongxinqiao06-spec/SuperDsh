@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import StudioChapterFoot from './StudioChapterFoot.vue'
+import WebsiteFiling from './WebsiteFiling.vue'
 import StudioMotionToggle from './StudioMotionToggle.vue'
 import AppIcon from '@/components/base/AppIcon.vue'
 import ManagementDialog from '@/components/overlay/ManagementDialog.vue'
@@ -244,6 +245,7 @@ defineExpose({ jump, active })
               {{ tr('回到开场', 'Back to top') }} ↑
             </button>
           </div>
+          <WebsiteFiling />
         </footer>
       </div>
     </section>

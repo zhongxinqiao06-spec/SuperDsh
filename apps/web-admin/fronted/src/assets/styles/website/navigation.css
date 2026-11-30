@@ -20,6 +20,18 @@
 .starbridge-public .public-actions {
   justify-self: end;
 }
+.starbridge-public .site-footer {
+  flex-wrap: wrap;
+}
+.starbridge-public .website-filing {
+  width: 100%;
+  text-align: center;
+  color: var(--public-subtle);
+  font-size: var(--font-size-meta);
+}
+.starbridge-public .website-filing a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
 .starbridge-public .site-utilities {
   position: relative;
 }

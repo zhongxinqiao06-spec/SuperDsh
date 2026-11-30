@@ -7,6 +7,7 @@ import PublicBrand from './components/PublicBrand.vue'
 import StudioShowcase from './components/StudioShowcase.vue'
 import OfficeShowcase from './components/OfficeShowcase.vue'
 import OfficeResources from './components/OfficeResources.vue'
+import WebsiteFiling from './components/WebsiteFiling.vue'
 import '@/assets/styles/product-website.css'
 import '@/assets/styles/website/studio-landing.css'
 import { studioChapters } from '@/utils/website/studio-showcase'
@@ -247,6 +248,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
           >{{ tr('选择工作台', 'Workspaces') }} <AppIcon name="arrow-right"
         /></router-link>
       </div>
+      <WebsiteFiling />
     </footer>
   </div>
 </template>

@@ -4,6 +4,24 @@ import { installFoundationFixture } from './foundation-fixture'
 
 const products = ['products.office', 'products.entertainment']
 
+test('两个官网页脚都可打开备案查询', async ({ page, context }) => {
+  const portal = 'https://beian.miit.gov.cn/'
+  await context.route(portal, (route) => route.fulfill({ body: '备案查询' }))
+  for (const path of ['/#/', '/#/?product=office']) {
+    await page.goto(path)
+    const link = page
+      .locator('footer')
+      .getByRole('link', { name: '辽ICP备2025052983号', exact: true })
+    await link.scrollIntoViewIfNeeded()
+    await expect(link).toBeInViewport()
+    const popup = context.waitForEvent('page')
+    await link.click()
+    const lookup = await popup
+    await expect(lookup).toHaveURL(portal)
+    await lookup.close()
+  }
+})
+
 for (const product of ['entertainment', 'office'] as const) {
   test(`从 ${product} 官网经选择工作台或隐私说明注册保留入口`, async ({
     page,
