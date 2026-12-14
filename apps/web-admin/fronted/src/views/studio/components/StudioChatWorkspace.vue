@@ -9,6 +9,7 @@ import { chatApi } from '@/api/studio/chat-api'
 import StudioChatImage from './StudioChatImage.vue'
 import StudioChatPlayer from './StudioChatPlayer.vue'
 import StudioChatRender from './StudioChatRender.vue'
+import StudioCreationFlow from './StudioCreationFlow.vue'
 import { useRoute } from 'vue-router'
 import { chatFormat } from '@/utils/studio/chat-media'
 import type { ChatPreview } from '@/types/studio/chat'
@@ -61,6 +62,16 @@ const editable = computed(() => current.value >= 0 && !chat.locked)
 const format = computed(() => chatFormat(chat.shown?.kind))
 const reviewedOnly = ref(false)
 const passed = computed(() => chat.candidates.filter((c) => c.checked === true))
+const rejected = computed(() =>
+  chat.candidates.filter((c) => c.checked === false),
+)
+const board = ref<HTMLElement>()
+function seePreview() {
+  const host = board.value
+  if (!host) return
+  host.focus({ preventScroll: true })
+  host.scrollIntoView({ block: 'nearest' })
+}
 const visibleCards = computed(() =>
   chat.candidates
     .map((card, index) => ({ card, index }))
@@ -148,12 +159,17 @@ function keySend(event: KeyboardEvent) {
 }
 // 正在回读长对话时保留读者位置，只跟随底部或本人新发的消息。
 watch(
-  () => chat.messages.at(-1)?.body,
+  () =>
+    [
+      chat.messages.at(-1)?.body,
+      chat.latest.steps.length,
+      chat.running,
+    ] as const,
   async (_, old) => {
     const body = log.value?.parentElement
     const follow =
       !old ||
-      chat.messages.at(-1)?.user ||
+      (chat.messages.at(-1)?.user && old[0] !== chat.messages.at(-1)?.body) ||
       (body && body.scrollHeight - body.clientHeight - body.scrollTop < 80)
     await nextTick()
     const scroller = log.value?.parentElement
@@ -206,6 +222,10 @@ watch(
         <template v-if="!empty" #header>
           <div class="toolbar">
             <h2>创作对话</h2>
+            <template v-if="chat.connection === 'reconnecting'">
+              <span class="status" role="status">连接中断，正在恢复进度</span>
+              <el-button link @click="chat.reconnect">立即重连</el-button>
+            </template>
             <el-button
               class="actions"
               text
@@ -224,25 +244,42 @@ watch(
           </p>
         </div>
         <div v-else ref="log" class="messages stack" role="log">
-          <article
-            v-for="m in chat.messages"
-            :key="m.id"
-            :class="{ mine: m.user }"
-          >
-            <strong>{{ m.user ? '你' : '创作助手' }}</strong>
-            <p v-if="m.user">{{ m.body }}</p>
-            <MarkdownContent v-else :content="m.body" />
-          </article>
-          <p v-if="chat.running" class="status" role="status">
-            {{
-              chat.snapshot?.session.status === 'waiting_approval'
-                ? '等待运行确认'
-                : chat.snapshot?.session.status === 'waiting_input'
-                  ? '等待补充信息'
-                  : '正在创作，完成后会在这里显示新稿…'
-            }}
-          </p>
-          <p v-else-if="!chat.messages.length" class="status">
+          <StudioCreationFlow
+            v-if="chat.flows.has('earlier')"
+            :turn="chat.flows.get('earlier')!"
+            :active="chat.running && chat.latest.id === 'earlier'"
+            :status="
+              chat.latest.id === 'earlier'
+                ? chat.snapshot?.session.status
+                : undefined
+            "
+          />
+          <template v-for="m in chat.messages" :key="m.id">
+            <article :class="{ mine: m.user }">
+              <strong>{{ m.user ? '你' : '创作助手' }}</strong>
+              <p v-if="m.user">{{ m.body }}</p>
+              <MarkdownContent v-else :content="m.body" />
+            </article>
+            <StudioCreationFlow
+              v-if="chat.flows.has(m.id)"
+              :turn="chat.flows.get(m.id)!"
+              :active="chat.running && chat.latest.id === m.id"
+              :status="
+                chat.latest.id === m.id
+                  ? chat.snapshot?.session.status
+                  : undefined
+              "
+              :count="
+                chat.latest.id === m.id && chat.path
+                  ? chat.candidates.length
+                  : undefined
+              "
+              :passed="passed.length"
+              :rejected="rejected.length"
+              @preview="seePreview"
+            />
+          </template>
+          <p v-if="!chat.running && !chat.messages.length" class="status">
             可以对选中的画面继续提出修改要求。
           </p>
         </div>
@@ -357,12 +394,21 @@ watch(
                 }}</template
               >
             </span>
-            <el-button text class="actions" @click="zoom = true"
+            <el-button
+              v-if="mode === 'cover' || mode === 'video'"
+              text
+              class="actions"
+              @click="zoom = true"
               >放大查看</el-button
             >
           </div>
         </template>
-        <div class="artboard stack">
+        <div
+          ref="board"
+          tabindex="-1"
+          aria-label="当前画面"
+          class="artboard stack"
+        >
           <StudioChatRender
             v-if="chat.writable && chat.detail && !chat.pending"
             :source="chat.shown"
@@ -424,6 +470,12 @@ watch(
               :path="chat.mediaPath(mode)"
               :mode="mode"
               :label="modes[mode]"
+              :filename="
+                (chat.version?.title || chat.title || '创作候选') +
+                (chat.version
+                  ? '-v' + chat.version.version
+                  : '-候选' + (current + 1))
+              "
             />
           </div>
           <div
@@ -588,10 +640,10 @@ watch(
               >下载源稿</el-button
             >
             <el-button
-              v-if="choices.includes('viewer')"
+              v-if="choices.includes('viewer') && mode !== 'viewer'"
               :disabled="chat.busy"
               @click="chat.download('viewer')"
-              >下载三维漫游</el-button
+              >下载漫游 HTML</el-button
             >
             <el-button
               v-if="editable"

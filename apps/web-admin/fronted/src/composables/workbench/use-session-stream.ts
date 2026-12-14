@@ -16,6 +16,7 @@ export function useSessionStream(
     'offline',
   )
   let socket: WebSocket | null = null
+  let silence: ReturnType<typeof setTimeout> | undefined
   let timer: ReturnType<typeof setTimeout> | null = null
   let generation = 0
   let retries = 0
@@ -24,6 +25,7 @@ export function useSessionStream(
   const clientId = createUuid()
   const clear = () => {
     generation++
+    clearTimeout(silence)
     if (timer) clearTimeout(timer)
     timer = null
     if (socket) {
@@ -57,6 +59,12 @@ export function useSessionStream(
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       const current = new WebSocket(url)
       socket = current
+      // 服务端每 15 秒保活，半开连接长时间无帧时从最后应用的游标恢复。
+      const heartbeat = () => {
+        clearTimeout(silence)
+        silence = setTimeout(() => current.close(), 45000)
+      }
+      heartbeat()
       let pending = Promise.resolve()
       let queued = 0
       current.onopen = () => {
@@ -68,6 +76,8 @@ export function useSessionStream(
         retries = 0
       }
       current.onmessage = (message: MessageEvent<string>) => {
+        if (started !== generation || closed) return
+        heartbeat()
         // 慢渲染积压时主动重连，服务端持久游标负责补齐，避免浏览器无限缓冲。
         if (message.data.length > 8 * 1024 * 1024 || ++queued > 256) {
           current.close()
@@ -77,6 +87,8 @@ export function useSessionStream(
           .then(async () => {
             if (started !== generation || !snapshot.value) return
             const value = objectValue(JSON.parse(message.data))
+            // 首帧仅公告服务端最新序号，不能抢先消费紧随其后的同序号业务事件。
+            if (value.type === 'session.subscribed') return
             if (
               typeof value.sequence !== 'number' ||
               typeof value.eventId !== 'string' ||
@@ -99,7 +111,11 @@ export function useSessionStream(
           })
       }
       current.onclose = () => {
-        if (started === generation && !closed) retry()
+        if (started === generation && !closed) {
+          generation++
+          clearTimeout(silence)
+          retry()
+        }
       }
       current.onerror = () => current.close()
     } catch {

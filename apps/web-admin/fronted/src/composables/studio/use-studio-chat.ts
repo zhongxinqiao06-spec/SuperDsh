@@ -15,10 +15,11 @@ import type {
   SessionSnapshot,
   UploadedAttachment,
 } from '@/types/workbench/models'
-import { messageText } from '@/utils/workbench/timeline'
+import { mergeSessionSnapshot, messageText } from '@/utils/workbench/timeline'
+import { useCreationStream } from './use-creation-stream'
 import { createUuid } from '@/utils/uuid'
 import type { ChatPreview } from '@/types/studio/chat'
-import { chatFormat } from '@/utils/studio/chat-media'
+import { chatFormat, downloadStudioHtml } from '@/utils/studio/chat-media'
 
 const promptMark = '\n\n【画面操作】'
 function readFile(file: File) {
@@ -39,7 +40,7 @@ export function useStudioChat(initial: string, workId: string) {
     { signal } = controller
   const sid = ref(initial),
     detail = ref<ChatDetail>(),
-    snapshot = ref<SessionSnapshot>()
+    snapshot = ref<SessionSnapshot | null>(null)
   const recent = ref<ChatSummary[]>([]),
     writable = ref(false),
     loading = ref(true)
@@ -107,12 +108,31 @@ export function useStudioChat(initial: string, workId: string) {
       }))
       .filter((row) => row.body),
   )
-  let timer: number | undefined,
-    seq = 0
+  let seq = 0,
+    detailSeq = 0
   let receipt = { signature: '', key: '' },
     proposal = { signature: '', key: '' }
   let upload: { file: File; attachment: UploadedAttachment } | undefined
   const active = () => !signal.aborted && generation === auth.generation
+  const live = useCreationStream(
+    sid,
+    snapshot,
+    detail,
+    running,
+    active,
+    reconcile,
+    refreshDetail,
+  )
+  const flows = computed(
+    () =>
+      new Map(
+        live.turns.value
+          .filter(
+            (t) => t.steps.length || (running.value && t === live.latest.value),
+          )
+          .map((t) => [t.id, t]),
+      ),
+  )
   const report = (e: unknown) => {
     if (active())
       error.value = e instanceof Error ? e.message : '操作失败，请重试'
@@ -167,8 +187,8 @@ export function useStudioChat(initial: string, workId: string) {
             ),
         )
         if (finished) {
-          const d = await chatApi.detail(sid.value, signal)
-          if (active() && epoch === renderSeq) apply(d)
+          await refreshDetail()
+          if (active() && epoch === renderSeq) track(status.items)
         } else track(status.items)
       } catch (e) {
         if (active() && epoch === renderSeq) {
@@ -184,26 +204,35 @@ export function useStudioChat(initial: string, workId: string) {
     track([job, ...renders.value.filter((r) => r.id !== job.id)])
     if (job.state === 'ready') await sync()
   }
-  function later(ms: number) {
-    window.clearTimeout(timer)
-    if (active()) timer = window.setTimeout(() => void sync(), ms)
+  async function refreshDetail() {
+    const request = ++detailSeq
+    try {
+      const d = await chatApi.detail(sid.value, signal)
+      if (active() && request === detailSeq) apply(d)
+    } catch (e) {
+      if (active() && request === detailSeq) report(e)
+    }
   }
-  async function sync() {
+  async function reconcile() {
     if (!sid.value || !active() || !writable.value) return
     const current = ++seq
+    const request = ++detailSeq
+    const [s, d] = await Promise.all([
+      conversationApi.snapshot(sid.value, signal),
+      chatApi.detail(sid.value, signal),
+    ])
+    if (current !== seq || !active()) return
+    snapshot.value = mergeSessionSnapshot(snapshot.value, s)
+    if (request === detailSeq) apply(d)
+    if (snapshot.value.session.status === 'error')
+      error.value = '本轮创作未完成。已有候选已保留，可继续描述修改要求。'
+  }
+  async function sync() {
     try {
-      const [s, d] = await Promise.all([
-        conversationApi.snapshot(sid.value, signal),
-        chatApi.detail(sid.value, signal),
-      ])
-      if (current !== seq || !active()) return
-      snapshot.value = s
-      apply(d)
-      if (s.session.status === 'error')
-        error.value = '本轮创作未完成。已有候选已保留，可继续描述修改要求。'
-      if (running.value) later(1800)
+      await reconcile()
+      live.connect()
     } catch (e) {
-      if (current === seq) report(e)
+      report(e)
     }
   }
   async function init() {
@@ -240,8 +269,7 @@ export function useStudioChat(initial: string, workId: string) {
   }
   async function run(label: string, fn: () => Promise<void>) {
     if (busy.value || !active()) return
-    seq++
-    window.clearTimeout(timer)
+    detailSeq++
     progress.value = label
     error.value = ''
     try {
@@ -250,7 +278,6 @@ export function useStudioChat(initial: string, workId: string) {
       report(e)
     } finally {
       progress.value = ''
-      if (running.value) later(1200)
     }
   }
   function attach(f: File) {
@@ -352,7 +379,6 @@ export function useStudioChat(initial: string, workId: string) {
         if (!active()) return
       }
       await sync()
-      if (!running.value) later(1600)
     })
   }
   async function stop() {
@@ -434,6 +460,14 @@ export function useStudioChat(initial: string, workId: string) {
     await run('正在读取文件', async () => {
       const blob = await chatApi.blob(url, signal)
       if (!active()) return
+      if (role === 'viewer') {
+        if (blob.type.split(';')[0] !== 'text/plain')
+          throw new Error('漫游文件格式与作品不符')
+        const page = await blob.text()
+        if (active())
+          downloadStudioHtml(page, v.title + '-v' + v.version + '-三维漫游')
+        return
+      }
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
       a.download =
@@ -442,9 +476,7 @@ export function useStudioChat(initial: string, workId: string) {
         v.version +
         (role === 'image'
           ? format.extension
-          : { viewer: '.html', video: '.mp4', cover: '.png', source: '.json' }[
-              role
-            ])
+          : { video: '.mp4', cover: '.png', source: '.json' }[role])
       a.click()
       window.setTimeout(() => URL.revokeObjectURL(a.href), 10000)
     })
@@ -453,7 +485,6 @@ export function useStudioChat(initial: string, workId: string) {
   onScopeDispose(() => {
     controller.abort()
     window.clearTimeout(renderTimer)
-    window.clearTimeout(timer)
   })
   return reactive({
     init,
@@ -464,6 +495,10 @@ export function useStudioChat(initial: string, workId: string) {
     sid,
     detail,
     snapshot,
+    flows,
+    latest: live.latest,
+    connection: live.connection,
+    reconnect: live.reconnect,
     recent,
     writable,
     loading,

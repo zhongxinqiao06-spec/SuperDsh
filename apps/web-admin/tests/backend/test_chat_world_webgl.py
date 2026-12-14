@@ -57,6 +57,8 @@ def test_webgl_embeds_verified_geometry_and_csp_protected_script() -> None:
     digest = re.search(r"script-src 'sha256-([^']+)'", page)
     script = page.split("<script>", 1)[1].split("</script>", 1)[0]
     assert digest and digest[1] == b64encode(sha256(script.encode()).digest()).decode()
+    assert 'id="fullscreen"' in page and "document.documentElement.requestFullscreen()" in script
+    assert "window.top===window" in script and "fullscreenchange" in script
     assert 'href="./index.html"' in page and "data:video/" not in page
 
 

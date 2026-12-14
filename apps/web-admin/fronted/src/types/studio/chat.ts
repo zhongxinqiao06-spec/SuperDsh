@@ -45,6 +45,8 @@ export interface Delivery extends Pick<
 }
 
 export interface ChatDetail extends ChatSummary {
+  /** 当前会话的冻结工具名到可展示阶段的映射，不作为授权依据。 */
+  toolStages?: Record<string, string>
   renders?: ChatRender[]
   versions: Delivery[]
   pending: Delivery | null

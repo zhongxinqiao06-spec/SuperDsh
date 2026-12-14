@@ -11,13 +11,16 @@ from conftest import bootstrap
 from fastapi import FastAPI
 from httpx import AsyncClient
 from studio_director_live import login_creator
+from websockets.asyncio.client import connect
 
 from app.infrastructure.configuration import Settings
 from app.infrastructure.crypto import CredentialCipher
 from app.infrastructure.errors import DomainError
 from app.modules.models.entity.vo.startup_vo import StartupModels
 from app.modules.models.service.startup_service import StartupModelService
+from app.modules.skills.service.binding_service import engine_tool
 from app.modules.studio.service.chat_creation_service import load_chat_target
+from fixtures.device_connector import loopback_application
 
 BASE = "/api/studio/chat"
 CONFIG = {
@@ -194,7 +197,9 @@ async def test_creation_isolation(
     }
 
 
-async def test_unconfigured_chat_has_no_effect(platform: tuple[FastAPI, AsyncClient]) -> None:
+async def test_unconfigured_chat_has_no_effect(
+    platform: tuple[FastAPI, AsyncClient],
+) -> None:
     """无显式部署目标时保留原产品组合，不能自动开启。"""
     app, client = platform
     await bootstrap(client)
@@ -204,6 +209,64 @@ async def test_unconfigured_chat_has_no_effect(platform: tuple[FastAPI, AsyncCli
     assert (
         await client.post(BASE + "/threads", json={"requestKey": "disabled"})
     ).status_code == 404
+
+
+async def test_chat_socket_replay(
+    chat_enabled: None, platform: tuple[FastAPI, AsyncClient]
+) -> None:
+    """娱乐草稿通过真实本机 WS 接收并续传已持久化的分片，不启动付费生成。"""
+    app, client = platform
+    admin = await bootstrap(client)
+    await configure(app, "https://example.com/v1", "test-flash", "unused-synthetic")
+    services = app.state.services
+    account = await services.identity.authenticate(admin["accessToken"])
+    created = await client.post(BASE + "/threads", json={"requestKey": "watch"})
+    sid = created.json()["sessionId"]
+    row = await services.conversations.own(account, sid)
+    path = "/api/sessions/" + sid
+    cursor = (await client.get(path + "/snapshot")).json()["eventCursor"]
+
+    async def append(revision: int, text: str) -> None:
+        item = {
+            "id": "turn-message",
+            "type": "message",
+            "role": "assistant",
+            "sessionId": sid,
+            "orderSeq": 1,
+            "revision": revision,
+            "content": {"text": text},
+        }
+        await services.conversations.projection.ingest(
+            account.user_id,
+            row.connector_id,
+            "timeline.itemUpsert",
+            {"sessionId": sid, "item": item},
+        )
+
+    async with loopback_application(app) as origin, asyncio.timeout(30):
+        for revision, text in enumerate(("正在", "正在调整构图"), 1):
+            ticket = await client.post(
+                "/api/ws-ticket",
+                json={"clientId": "watch", "scope": {"sessionId": sid}},
+            )
+            if revision == 2:
+                await append(revision, text)
+            target = origin.replace("http:", "ws:") + path + "/ws"
+            async with connect(
+                target + "?clientId=watch&ticket=" + ticket.json()["ticket"] + "&cursor=" + cursor
+            ) as sock:
+                first = json.loads(await sock.recv())
+                assert first["type"] == "session.subscribed"
+                if revision == 1:
+                    await append(revision, text)
+                event = json.loads(await sock.recv())
+                assert event["type"] == (
+                    "timeline.item_created" if revision == 1 else "timeline.item_updated"
+                )
+                assert event["payload"]["item"]["content"]["text"] == text
+                if revision == 2:
+                    assert first["cursor"] == event["cursor"]
+                cursor = event["cursor"]
 
 
 async def test_chat_delivery(chat_enabled: None, platform: tuple[FastAPI, AsyncClient]) -> None:
@@ -242,17 +305,32 @@ async def test_chat_delivery(chat_enabled: None, platform: tuple[FastAPI, AsyncC
                         "width": 48,
                         "height": 32,
                         "layers": [
-                            {"id": "block", "type": "rect", "box": [0, 0, 48, 32], "fill": color}
+                            {
+                                "id": "block",
+                                "type": "rect",
+                                "box": [0, 0, 48, 32],
+                                "fill": color,
+                            }
                         ],
                     },
                 },
             )
             refs.append(draw["ref"])
         detail = (await client.get(url)).json()
+        tool = next(t for t in frozen.snapshots if t.get("logicalId") == "studio_chat_draw")
+        stages = detail["toolStages"]
+        assert stages[engine_tool(frozen.id, tool["id"])] == "draw"
+        assert "publish" not in stages.values()
+        assert all(key.startswith("bound_") for key in stages)
         assert [c["ref"] for c in detail["candidates"]] == refs, detail
         assert (await client.get("/api/studio/works?mode=chat")).json()["total"] == 0
         for i, ref in enumerate(refs):
-            info = {"requestKey": uuid4().hex, "revision": i, "ref": ref, "title": "日落"}
+            info = {
+                "requestKey": uuid4().hex,
+                "revision": i,
+                "ref": ref,
+                "title": "日落",
+            }
             plan = await client.post(url + "/deliveries", json=info)
             assert plan.status_code == 200, plan.text
             if not i:
@@ -288,7 +366,8 @@ async def test_chat_delivery(chat_enabled: None, platform: tuple[FastAPI, AsyncC
         assert listing["items"][0]["versionId"] == item["id"]
         assert not (await client.get("/api/studio/works")).json()["items"]
         archive = await client.post(
-            work + "/archive", json={"revision": 2, "archived": True, "requestKey": "archive"}
+            work + "/archive",
+            json={"revision": 2, "archived": True, "requestKey": "archive"},
         )
         assert archive.status_code == 200, archive.text
         assert (await client.get("/api/studio/works?mode=chat")).json()["total"] == 0
@@ -332,7 +411,14 @@ async def test_world_delivery(chat_enabled: None, platform: tuple[FastAPI, Async
                 "camera": {"eye": [0, 0, 3], "target": [0, 0, 0]},
                 "meshes": [{"id": "m", "type": "sphere", "segments": 8}],
                 "materials": [{"id": "red", "color": "#ff3300"}],
-                "objects": [{"id": "ball", "mesh": "m", "material": "red", "position": [0, 0, 0]}],
+                "objects": [
+                    {
+                        "id": "ball",
+                        "mesh": "m",
+                        "material": "red",
+                        "position": [0, 0, 0],
+                    }
+                ],
             },
         )
         source = {"ref": world["ref"], "sha256": world["sha256"]}
@@ -350,7 +436,11 @@ async def test_world_delivery(chat_enabled: None, platform: tuple[FastAPI, Async
                 "fps": 3,
                 "frames": 6,
                 "tracks": [
-                    {"target": "camera", "property": "eye", "keys": [[0, 0, 0, 3], [5, 2, 0, 3]]}
+                    {
+                        "target": "camera",
+                        "property": "eye",
+                        "keys": [[0, 0, 0, 3], [5, 2, 0, 3]],
+                    }
                 ],
             },
         )
@@ -358,7 +448,10 @@ async def test_world_delivery(chat_enabled: None, platform: tuple[FastAPI, Async
             "interaction",
             action="interaction",
             title="星球",
-            views=[{"name": "前", "ref": world["ref"]}, {"name": "右", "ref": side["ref"]}],
+            views=[
+                {"name": "前", "ref": world["ref"]},
+                {"name": "右", "ref": side["ref"]},
+            ],
             movieRef=movie["ref"],
         )
         cards = (await client.get(url)).json()["candidates"]
@@ -380,7 +473,12 @@ async def test_world_delivery(chat_enabled: None, platform: tuple[FastAPI, Async
             if kind != "video":
                 assert rendered.headers["content-type"].startswith("text/plain")
                 assert (await client.get(media + "viewer")).status_code == 200
-            info = {"requestKey": uuid4().hex, "revision": i, "ref": card["ref"], "title": "星球"}
+            info = {
+                "requestKey": uuid4().hex,
+                "revision": i,
+                "ref": card["ref"],
+                "title": "星球",
+            }
             plan = await client.post(url + "/deliveries", json=info)
             assert plan.status_code == 200, plan.text
             order = plan.json()
@@ -401,7 +499,8 @@ async def test_world_delivery(chat_enabled: None, platform: tuple[FastAPI, Async
             assert len(listing) == 1 and listing[0]["mediaKind"] == kind
         assert (
             await client.post(
-                work + "/archive", json={"revision": 3, "archived": True, "requestKey": "archive"}
+                work + "/archive",
+                json={"revision": 3, "archived": True, "requestKey": "archive"},
             )
         ).status_code == 200
         assert (await client.get(file + "viewer")).status_code == 200

@@ -124,6 +124,23 @@ function finish(){
 document.addEventListener('visibilitychange',()=>document.hidden?idle():wake())
 addEventListener('blur',()=>{keys.clear();drag=null})
 addEventListener('resize',wake)
+// 内嵌预览由父页面管理全屏，下载后由独立页面接管，切换时保留相机。
+const fullscreenButton=document.getElementById('fullscreen')
+if(window.top===window && document.fullscreenEnabled && document.documentElement.requestFullscreen){
+  fullscreenButton.hidden=false
+  fullscreenButton.onclick=async()=>{
+    try{
+      if(document.fullscreenElement)await document.exitFullscreen()
+      else await document.documentElement.requestFullscreen()
+    }catch{
+      fullscreenButton.textContent='无法全屏 · 重试'
+    }
+  }
+  document.addEventListener('fullscreenchange',()=>{
+    fullscreenButton.textContent=document.fullscreenElement?'退出全屏':'全屏查看'
+    wake()
+  })
+}
 addEventListener('pagehide',e=>e.persisted?idle():finish())
 addEventListener('pageshow',wake)
 canvas.addEventListener('webglcontextlost',()=>{fail(Error('WebGL 上下文不可用'));finish()})

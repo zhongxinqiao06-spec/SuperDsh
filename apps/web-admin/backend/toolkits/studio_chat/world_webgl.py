@@ -31,6 +31,8 @@ header,footer{position:fixed;left:0;right:0;display:flex;align-items:center;gap:
 header{top:0;background:linear-gradient(#02091399,transparent);justify-content:space-between}
 strong{font-size:19px;letter-spacing:.06em;overflow-wrap:anywhere}
 a{color:inherit;pointer-events:auto;white-space:nowrap;text-underline-offset:4px}
+header button{flex:none;pointer-events:auto;background:#06111bd9;border:1px solid #ffffff55;border-radius:12px}
+header strong{margin-right:auto}
 footer{bottom:0;background:linear-gradient(transparent,#020913b0);flex-direction:column}
 nav,button{border-radius:14px}nav{display:flex;gap:4px;flex-wrap:wrap;justify-content:center;padding:5px;background:#06111bc7;border:1px solid #ffffff40;pointer-events:auto}
 button{display:block;cursor:pointer;padding:10px 14px;font:inherit;background:transparent;color:inherit;border:0}
@@ -131,7 +133,7 @@ def _viewer(
     header = _HEADER.format(digest=digest, label=label)
     return f"""{header}{_STYLE}<body>
 <canvas id="world" aria-label="{label}"></canvas>
-<header><strong>{label}</strong>{link}</header>
+<header><strong>{label}</strong>{link}<button id="fullscreen" hidden>全屏查看</button></header>
 <footer><small>拖动转向　滚轮进退　WASD 移动　Q/E 升降　P 播放或暂停　R 复位　H 隐藏控件</small>
 <nav aria-label="观察机位"></nav></footer>
 <main hidden><p>当前设备无法完成 WebGL2 绘制。</p>{fallback_link}</main>

@@ -14,6 +14,7 @@ vi.mock('@/store/modules/auth-store', () => ({
 }))
 vi.mock('@/api/workbench/conversation-api', () => ({
   conversationApi: {
+    ticket: vi.fn(async () => ({ ticket: 'test' })),
     snapshot: vi.fn(async () => ({
       session: { status: 'idle' },
       timeline: { items: [] },
@@ -75,6 +76,12 @@ let release: () => void
 describe('对话创作', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        close() {}
+      },
+    )
     vi.mocked(chatApi.detail).mockImplementation(async () => ({ ...detail }))
     const wrapper = mount(
       defineComponent({

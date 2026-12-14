@@ -14,7 +14,11 @@ from app.modules.identity.entity.bo.models import Account
 from app.modules.models.service.configuration_service import ConfigurationService
 from app.modules.resources.service.resources import ResourceService
 from app.modules.runtime.service.runtime import RuntimeService
-from app.modules.skills.service.binding_service import AgentBindingService, object_value
+from app.modules.skills.service.binding_service import (
+    AgentBindingService,
+    engine_tool,
+    object_value,
+)
 from app.modules.skills.service.evidence import EvidenceService
 from app.modules.skills.service.runs import stable_hash
 from app.modules.skills.service.tool_execution_service import ToolExecutionService
@@ -213,9 +217,18 @@ class ChatCreationService:
         bundle = await self._thread(account, sid)
         result = await self.works.detail(account, sid, work=False)
         items: dict[str, dict] = {}
+        stages: dict[str, str] = {}
         if bundle.get("bindingId"):
             binding = await self.tools.bindings.frozen(account, sid)
             names = {x["id"]: x.get("logicalId") for x in binding.snapshots}
+            # 运行时工具名每次绑定都不同。仅投影已授权创作阶段，不下发快照或工具参数。
+            allowed = self.tools.allowed_operations or frozenset()
+            for item in binding.snapshots:
+                operation = object_value(item.get("implementation")).get("toolId")
+                if item["kind"] == "tool" and isinstance(operation, str) and operation in allowed:
+                    stages[engine_tool(binding.id, str(item["id"]))] = operation.removeprefix(
+                        "studio_chat_"
+                    )
             for row in await self.execution.completed_outputs(account, binding):
                 data = object_value(row["output"])
                 ref = str(data.get("ref", ""))
@@ -275,6 +288,7 @@ class ChatCreationService:
                     }
         return {
             **result,
+            "toolStages": stages,
             "candidates": list(items.values()),
             "renders": [render_view(job) for job in jobs],
         }
