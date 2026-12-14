@@ -34,6 +34,7 @@ from app.modules.runtime.entity.do import models as runtime_models
 from app.modules.skills.entity.do import models as skill_models
 from app.modules.studio.entity.do import (
     asset_do,
+    chat_do,
     foundation_do,
     preparation_do,
     production_do,
@@ -59,6 +60,7 @@ MODEL_MODULES = (
     foundation_do,
     timeline_do,
     studio_models,
+    chat_do,
     identity_models,
     navigation_models,
     resource_models,

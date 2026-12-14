@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { nextTick, ref, watch } from 'vue'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { useWorksFilters } from '@/store/modules/works-filters'
 import { ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/store/modules/auth-store'
@@ -19,21 +19,64 @@ import ResourceStatus from '@/components/feedback/ResourceStatus.vue'
 const auth = useAuthStore()
 const filters = useWorksFilters()
 const generation = auth.generation
-const lifecycle = ref(filters.saved.lifecycle)
-const mode = ref<WorkMode | 'all'>(filters.saved.mode)
+const route = useRoute()
+const target =
+  typeof route.query.focus === 'string' &&
+  /^[a-f0-9]{32}$/.test(route.query.focus)
+    ? route.query.focus
+    : ''
+let locating = Boolean(target)
+const highlighted = ref('')
+const notice = ref('')
+const lifecycle = ref(target ? 'active' : filters.saved.lifecycle)
+const mode = ref<WorkMode | 'all'>(target ? 'chat' : filters.saved.mode)
 const { page, pageSize, data, query, search, filter, loading, error, reload } =
   useStudioDirectory(
     (query, signal) =>
       worksApi.page(
-        { ...query, lifecycle: lifecycle.value, mode: mode.value },
+        {
+          ...query,
+          lifecycle: lifecycle.value,
+          mode: mode.value,
+          focusId: locating ? target : undefined,
+        },
         signal,
       ),
     [lifecycle, mode],
-    filters.saved,
+    target
+      ? { page: 1, pageSize: filters.saved.pageSize, search: '' }
+      : filters.saved,
   )
+// 仅首次定位已入库主线；随后切页、归档和搜索均沿用标准目录行为。
+watch(data, async (value) => {
+  if (!value || !locating) return
+  if (value.resolvedPage && value.resolvedPage !== page.value) {
+    page.value = value.resolvedPage
+    return
+  }
+  locating = false
+  const saved = value.items.find(
+    (row) => row.id === target && row.kind === 'chat',
+  )
+  if (!saved) {
+    notice.value = '当前列表没有这件作品，请检查归档状态。'
+    return
+  }
+  highlighted.value = target
+  notice.value = '已保存《' + saved.title + '》第 ' + saved.version + ' 版'
+  await nextTick()
+  const link = document.getElementById('work-' + target)?.querySelector('a')
+  link?.focus({ preventScroll: true })
+  link?.scrollIntoView({ block: 'nearest' })
+})
+watch([mode, lifecycle, pageSize, search], () => {
+  locating = false
+  highlighted.value = ''
+  notice.value = ''
+})
 // 只记住本次账号会话中实际应用的筛选与页码，重新进入时仍向服务端读取最新作品。
 onBeforeRouteLeave(() => {
-  if (auth.generation !== generation) return
+  if (auth.generation !== generation || highlighted.value || locating) return
   filters.saved = {
     mode: mode.value,
     lifecycle: lifecycle.value,
@@ -70,11 +113,13 @@ async function archive(project: WorkSummary) {
 <template>
   <section class="page paged-page management-page">
     <PageHeader title="我的作品" />
+    <span v-if="notice" role="status" class="saved-notice">{{ notice }}</span>
     <el-tabs v-model="mode" class="works-tabs" aria-label="作品分类">
       <el-tab-pane label="全部" name="all" />
       <el-tab-pane label="快速视频" name="quick" />
       <el-tab-pane label="分镜作品" name="storyboard" />
       <el-tab-pane label="系列短剧" name="series" />
+      <el-tab-pane label="对话创作" name="chat" />
     </el-tabs>
     <FilterBar @submit="filter">
       <el-input
@@ -107,6 +152,8 @@ async function archive(project: WorkSummary) {
         <StudioWorkCard
           v-for="project in data?.items"
           :key="project.id"
+          :id="'work-' + project.id"
+          :class="{ located: highlighted === project.id }"
           :work="project"
           :can-edit="auth.can('studio.projects.write')"
           :busy="mutation.busy.value"
@@ -145,6 +192,15 @@ async function archive(project: WorkSummary) {
 </template>
 
 <style scoped>
+.located :deep(.studio-project-card) {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  border-radius: var(--radius-card);
+}
+.saved-notice {
+  color: var(--selection-ink);
+  overflow-wrap: anywhere;
+}
 .studio-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));

@@ -12,14 +12,30 @@ class WorkDirectoryService:
         self.series = series
 
     async def page(
-        self, account: Account, mode: str, lifecycle: str, search: str, page: int, size: int
+        self,
+        account: Account,
+        mode: str,
+        lifecycle: str,
+        search: str,
+        page: int,
+        size: int,
+        include_chat: bool = False,
+        focus: str | None = None,
     ) -> dict:
         authorize(account, "projects.read")
         async with self.series.studio.database.sessions() as session:
             dao = WorkDirectoryDao(session)
-            rows, total = await dao.page(account.user_id, mode, lifecycle, search, page, size)
+            if focus:
+                await session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+            rows, total = await dao.page(
+                account.user_id, mode, lifecycle, search, page, size, include_chat, focus
+            )
+            chats = await dao.chat_summaries(
+                account.user_id, [r["id"] for r in rows if r["kind"] == "chat"]
+            )
             projects = await dao.summaries(
-                account.user_id, [row["id"] for row in rows if row["kind"] != "series"]
+                account.user_id,
+                [row["id"] for row in rows if row["kind"] not in {"chat", "series"}],
             )
             items = []
             for row in rows:
@@ -30,6 +46,21 @@ class WorkDirectoryService:
                     "currentEpisodeNumber": None,
                     "currentStage": None,
                 }
+                if row["kind"] == "chat":
+                    items.append(
+                        {
+                            **row,
+                            **extra,
+                            **chats[row["id"]],
+                            "shots": 0,
+                            "adopted": 0,
+                            "targetDurationMs": None,
+                            "coverJobId": None,
+                            "coverAssetId": None,
+                            "coverProjectId": None,
+                        }
+                    )
+                    continue
                 if row["kind"] != "series":
                     items.append(
                         {**projects[row["id"]], **row, **extra, "coverProjectId": row["id"]}
@@ -81,4 +112,12 @@ class WorkDirectoryService:
                         "currentStage": current["stage"] if current else None,
                     }
                 )
-            return {"items": items, "total": total}
+            return {
+                "items": items,
+                "total": total,
+                **(
+                    {"resolvedPage": dao.resolved_page, "focusFound": dao.resolved_page is not None}
+                    if focus
+                    else {}
+                ),
+            }

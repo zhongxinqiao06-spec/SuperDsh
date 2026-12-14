@@ -97,7 +97,7 @@ export interface Job {
   usageQuoteId?: string | null
   quotedPoints?: number | null
   subject: string
-  kind: 'export' | 'video' | 'speech' | 'image'
+  kind: 'export' | 'video' | 'speech' | 'image' | 'chat_render'
   revision: number
   state: string
   error: string | null
@@ -119,6 +119,8 @@ export interface StudioProject extends Project {
 }
 /** 跨作品目录只返回展示字段，单个工程仍从工作台接口按需打开。 */
 export interface StudioPage<T> {
+  resolvedPage?: number | null
+  focusFound?: boolean
   total: number
   items: T[]
 }
@@ -161,6 +163,9 @@ export interface DirectoryJob extends Pick<
   | 'hasReceipt'
 > {
   summary: string | null
+  threadId?: string | null
+  completed?: number | null
+  frames?: number | null
   entity?: string | null
   entityKind?: string | null
   project: string | null

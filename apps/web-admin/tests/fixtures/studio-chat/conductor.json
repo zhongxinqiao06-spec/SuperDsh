@@ -1,0 +1,51 @@
+{
+  "brief": "创作一个可以绕行观赏的全身三维人物。一位成年指挥家正在起拍，右手抬过肩、左臂向外张开，双脚一前一后，略微俯身，目光专注。短卷发，黑色上衣，深蓝长裤，棕色鞋。徒手，不拿道具，浅色纯净背景。只试稿。",
+  "title": "起拍",
+  "design": {
+    "background": "#f0f0f0",
+    "build": 1.02,
+    "goal": "free",
+    "hair": "crop",
+    "hairColor": "#2b2b2b",
+    "outfit": "jacket",
+    "pants": "#1e2a4a",
+    "pose": {
+      "bend": 12,
+      "lean": -3,
+      "left": {
+        "ankle": -6,
+        "elbow": 28,
+        "forward": 18,
+        "hip": -18,
+        "knee": 8,
+        "palm": 15,
+        "pinch": 0,
+        "raiseSide": 62,
+        "spread": 10,
+        "swivel": -20,
+        "wrist": -8
+      },
+      "look": -8,
+      "nod": 4,
+      "right": {
+        "ankle": -10,
+        "elbow": 95,
+        "forward": 35,
+        "hip": 22,
+        "knee": 14,
+        "palm": 70,
+        "pinch": 0.2,
+        "raiseSide": 78,
+        "spread": 6,
+        "swivel": -40,
+        "wrist": 10
+      },
+      "turn": -12
+    },
+    "shoes": "#6b4423",
+    "skin": "#e8c4a8",
+    "stature": 178,
+    "top": "#1a1a1a",
+    "view": "threeQuarter"
+  }
+}

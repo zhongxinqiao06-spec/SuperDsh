@@ -46,10 +46,12 @@ async def works(
     pageSize: Annotated[int, Query(ge=1, le=100)] = 10,
     search: Annotated[str, Query(max_length=120)] = "",
     lifecycle: Literal["active", "archived"] = "active",
-    mode: Literal["all", "quick", "storyboard", "series"] = "all",
+    mode: Literal["all", "quick", "storyboard", "series", "chat"] = "all",
+    includeChat: bool = False,
+    focusId: Annotated[str | None, Query(pattern=r"^[0-9a-f]{32}$")] = None,
 ) -> dict:
     return await WorkDirectoryService(service(request)).page(
-        account, mode, lifecycle, search.strip(), page, pageSize
+        account, mode, lifecycle, search.strip(), page, pageSize, includeChat, focusId
     )
 
 

@@ -125,6 +125,29 @@ export const router = createRouter({
           meta: { product: 'office', landing: true },
         },
         {
+          path: '/entertainment/chat/new',
+          component: () => import('@/views/studio/StudioChatPage.vue'),
+          meta: {
+            product: 'entertainment',
+            moduleId: 'studio.create',
+            studioCreation: 'chat',
+          },
+        },
+        {
+          path: '/entertainment/chat/drafts/:thread(sess_[a-f0-9]{32})',
+          component: () => import('@/views/studio/StudioChatPage.vue'),
+          meta: {
+            product: 'entertainment',
+            moduleId: 'studio.create',
+            studioCreation: 'chat',
+          },
+        },
+        {
+          path: '/entertainment/chat/:id([a-f0-9]{32})',
+          component: () => import('@/views/studio/StudioChatPage.vue'),
+          meta: { product: 'entertainment', moduleId: 'studio.projects' },
+        },
+        {
           path: '/entertainment/quick/new',
           component: () => import('@/views/studio/StudioQuickPage.vue'),
           meta: {

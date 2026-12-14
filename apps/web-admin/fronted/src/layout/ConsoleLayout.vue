@@ -136,11 +136,13 @@ function toggleGroup(id: string): void {
             <router-link :to="vm.home.value">{{ vm.title.value }}</router-link>
             <span class="breadcrumb-separator" aria-hidden="true">/</span>
             <span class="breadcrumb-current" aria-current="page">{{
-              $route.meta.studioCreation === 'series'
-                ? vm.preferences.tr('新建系列短剧', 'New series')
-                : $route.meta.studioCreation === 'storyboard'
-                  ? vm.preferences.tr('新建分镜作品', 'New storyboard')
-                  : vm.preferences.tr('快速创作', 'Quick creation')
+              $route.meta.studioCreation === 'chat'
+                ? vm.preferences.tr('对话创作', 'Chat studio')
+                : $route.meta.studioCreation === 'series'
+                  ? vm.preferences.tr('新建系列短剧', 'New series')
+                  : $route.meta.studioCreation === 'storyboard'
+                    ? vm.preferences.tr('新建分镜作品', 'New storyboard')
+                    : vm.preferences.tr('快速创作', 'Quick creation')
             }}</span>
           </template>
           <template v-else-if="$route.meta.projectEditor">

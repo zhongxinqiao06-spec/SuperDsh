@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import cast
 from weakref import WeakValueDictionary
 
@@ -55,6 +55,7 @@ class AgentBindingService:
     ) -> None:
         self.resources, self.conversations, self.runtime = resources, conversations, runtime
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self.preset_filter: Callable[[Account, Binding], Awaitable[Binding]] | None = None
 
     async def frozen(self, account: Account, session_id: str) -> Binding:
         """会话上的 bindingId 是唯一运行资源身份，不能由模型参数替换。"""
@@ -86,7 +87,9 @@ class AgentBindingService:
                 await self.conversations.attach_binding(
                     account, session_id, {"bindingId": binding.id}, version
                 )
-            return await self._install(account, binding)
+            # 只裁剪本次安装视图，持久快照与历史工具回执始终保留完整身份。
+            preset = await self.preset_filter(account, binding) if self.preset_filter else binding
+            return await self._install(account, preset)
 
     async def _install(self, account: Account, binding: Binding) -> dict[str, object]:
         runtime = self.runtime()

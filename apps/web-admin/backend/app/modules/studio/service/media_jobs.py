@@ -23,6 +23,7 @@ from app.modules.studio.dao.studio_dao import StudioDao
 from app.modules.studio.entity.do.models import MediaJob
 from app.modules.studio.entity.vo.studio_vo import AssetInput, Batch, Document, identifier
 from app.modules.studio.service.bailian_media import BailianMedia
+from app.modules.studio.service.chat_render_service import ChatRenderService
 from app.modules.studio.service.image_provider import ImageProvider
 from app.modules.studio.service.job_lifecycle_service import JobLifecycleService
 from app.modules.studio.service.media_source_service import MediaSourceService
@@ -51,6 +52,7 @@ class MediaJobs:
         self.renderer = TimelineRenderer(root)
         self.sources = MediaSourceService(studio, root)
         self.runner: asyncio.Task[None] | None = None
+        self.chat_renders: ChatRenderService | None = None
         self.stopping = asyncio.Event()
         self.active: set[asyncio.Task[None]] = set()
         # 单一媒体调度者已持有数据库租约；同连接的同步配音串行提交，
@@ -200,6 +202,7 @@ class MediaJobs:
             await self.lifecycle.authorize(account, job)
             if (
                 not job
+                or job.chat_thread_id is not None
                 or job.project != project_id
                 or job.state != "ready"
                 or not self.path(job).is_file()
@@ -296,6 +299,10 @@ class MediaJobs:
                 await self._process(job)
 
     async def _process(self, job: MediaJob) -> None:
+        if job.chat_thread_id:
+            if self.chat_renders and job.kind == "chat_render":
+                await self.chat_renders.process(job, self.identity)
+            return
         # 只有已保存的远端任务号或下载回执允许恢复；中途失联不能重新发起付费请求。
         state = job.state
         delivering = state == "downloading"
@@ -512,12 +519,25 @@ class MediaJobs:
                     if await connection.scalar(
                         text("SELECT pg_try_advisory_lock(hashtext('studio-media-worker'))")
                     ):
+                        local: asyncio.Task[None] | None = None
                         try:
                             await connection.commit()
                             async with self.database.sessions.begin() as session:
+                                # 租约交接只恢复本地制作。远端提交仍走未知状态核对，严禁自动重发。
                                 await session.execute(
                                     update(MediaJob)
-                                    .where(MediaJob.state == "submitting")
+                                    .where(
+                                        MediaJob.chat_thread_id.is_not(None),
+                                        MediaJob.state == "rendering",
+                                    )
+                                    .values(state="queued")
+                                )
+                                await session.execute(
+                                    update(MediaJob)
+                                    .where(
+                                        MediaJob.state == "submitting",
+                                        MediaJob.chat_thread_id.is_(None),
+                                    )
                                     .values(
                                         state="unknown", error="提交期间服务中断，请核对供应商记录"
                                     )
@@ -526,13 +546,34 @@ class MediaJobs:
                                 await connection.execute(text("SELECT 1"))
                                 await connection.commit()
                                 async with self.database.sessions() as session:
+                                    # 同一调度器只放行一个长渲染，不让它阻塞旧任务轮询。
+                                    if local and local.done():
+                                        if not local.cancelled():
+                                            local.result()
+                                        local = None
+                                    if self.chat_renders and local is None:
+                                        next_render = await session.scalar(
+                                            select(MediaJob)
+                                            .where(
+                                                MediaJob.chat_thread_id.is_not(None),
+                                                MediaJob.state == "queued",
+                                                MediaJob.cancel_requested.is_(False),
+                                            )
+                                            .order_by(MediaJob.updated)
+                                            .limit(1)
+                                        )
+                                        if next_render and not self.stopping.is_set():
+                                            local = asyncio.create_task(self.process(next_render))
+                                            self.active.add(local)
+                                            local.add_done_callback(self.active.discard)
                                     jobs = list(
                                         await session.scalars(
                                             select(MediaJob)
                                             .where(
+                                                MediaJob.chat_thread_id.is_(None),
                                                 MediaJob.state.in_(
                                                     ["queued", "polling", "downloading"]
-                                                )
+                                                ),
                                             )
                                             .order_by(MediaJob.updated)
                                             .limit(4)
@@ -547,6 +588,9 @@ class MediaJobs:
                                         task.add_done_callback(self.active.discard)
                                 await self.wait_for_stop(3)
                         finally:
+                            if local:
+                                local.cancel()
+                                await asyncio.gather(local, return_exceptions=True)
                             await connection.execute(
                                 text("SELECT pg_advisory_unlock(hashtext('studio-media-worker'))")
                             )

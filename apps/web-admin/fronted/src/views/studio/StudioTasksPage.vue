@@ -14,6 +14,7 @@ import type { DirectoryJob } from '@/types/studio/studio'
 import StudioDirectoryTable from './components/StudioDirectoryTable.vue'
 import StudioMedia from './components/StudioMedia.vue'
 import StudioRecovery from './components/StudioRecovery.vue'
+import StudioChatJobAction from './components/StudioChatJobAction.vue'
 import StudioPersonalProduction from './components/StudioPersonalProduction.vue'
 
 const route = useRoute()
@@ -43,7 +44,13 @@ onMounted(() => {
       !document.hidden &&
       !loading.value &&
       data.value?.items.some((job) =>
-        ['queued', 'submitting', 'polling', 'downloading'].includes(job.state),
+        [
+          'queued',
+          'submitting',
+          'polling',
+          'downloading',
+          'rendering',
+        ].includes(job.state),
       )
     )
       void reload()
@@ -109,7 +116,10 @@ onScopeDispose(() => clearInterval(timer))
             :text="job.summary"
             :lines="2"
             label="任务内容"
-          /><small>工程版本 {{ job.revision }}</small>
+          /><small v-if="job.threadId"
+            >{{ job.completed }} / {{ job.frames }} 帧</small
+          >
+          <small v-else>工程版本 {{ job.revision }}</small>
         </td>
         <td data-label="所属作品">{{ job.projectTitle }}</td>
         <td data-label="状态">
@@ -121,12 +131,28 @@ onScopeDispose(() => clearInterval(timer))
         <td data-label="最近更新"><DateTime :value="job.updated" /></td>
         <td data-label="操作">
           <RowActions>
+            <template v-if="job.threadId">
+              <StudioChatJobAction :job="job" @updated="reload" />
+              <router-link
+                :to="{
+                  path: '/entertainment/chat/drafts/' + job.threadId,
+                  query: { render: job.id },
+                }"
+                >{{
+                  job.state === 'ready' ? '查看结果' : '返回对话'
+                }}</router-link
+              >
+            </template>
             <StudioRecovery
+              v-else
               :project="job.project"
               :job="job"
               @recovered="reload"
             />
-            <el-button v-if="job.state === 'ready'" link @click="preview = job"
+            <el-button
+              v-if="!job.threadId && job.state === 'ready'"
+              link
+              @click="preview = job"
               >预览结果</el-button
             >
             <el-button

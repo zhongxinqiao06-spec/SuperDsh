@@ -1,0 +1,132 @@
+{
+  "brief": "为科技展做一个名叫「双星」的三维动效小样。两颗不同颜色的行星和带倾角的细圆环，深色星空，暖色侧光。构图简洁有立体感，主体完整入画。给出两个不同角度，一段2秒钟的运镜视频和包含视频的离线漫游包。只试稿。",
+  "alternate": {
+    "eye": [2.9, 2.1, 6.4],
+    "fov": 36,
+    "target": [0, 0.05, 0]
+  },
+  "policy": {
+    "lockedIds": ["star_a", "star_b", "ring"],
+    "visibleIds": ["star_a", "star_b", "ring"]
+  },
+  "spec": {
+    "ambient": 0.18,
+    "background": "#05070F",
+    "camera": {
+      "eye": [0, 1.6, 7.2],
+      "fov": 38,
+      "target": [0, 0.15, 0]
+    },
+    "effects": {
+      "bloom": 0.35,
+      "fog": {
+        "color": "#060A16",
+        "density": 0.012
+      }
+    },
+    "height": 280,
+    "horizon": "#0B1020",
+    "light": {
+      "color": "#FFC98A",
+      "direction": [-0.65, 0.55, 0.52],
+      "intensity": 2.1,
+      "shadows": true
+    },
+    "materials": [
+      {
+        "color": "#E8583C",
+        "emission": 0.28,
+        "id": "mat_star_a",
+        "metallic": 0.1,
+        "roughness": 0.55
+      },
+      {
+        "color": "#3E8FD4",
+        "emission": 0.22,
+        "id": "mat_star_b",
+        "metallic": 0.12,
+        "roughness": 0.5
+      },
+      {
+        "color": "#D9C7A6",
+        "emission": 0.12,
+        "id": "mat_ring",
+        "metallic": 0.45,
+        "roughness": 0.35
+      }
+    ],
+    "meshes": [
+      {
+        "id": "mesh_star_a",
+        "segments": 32,
+        "type": "sphere"
+      },
+      {
+        "id": "mesh_star_b",
+        "segments": 28,
+        "type": "sphere"
+      },
+      {
+        "id": "mesh_ring",
+        "segments": 48,
+        "tube": 0.12,
+        "type": "torus"
+      }
+    ],
+    "objects": [
+      {
+        "id": "star_a",
+        "material": "mat_star_a",
+        "mesh": "mesh_star_a",
+        "position": [-0.95, 0.1, 0],
+        "scale": [1.1, 1.1, 1.1]
+      },
+      {
+        "id": "star_b",
+        "material": "mat_star_b",
+        "mesh": "mesh_star_b",
+        "position": [0.85, -0.25, 0.15],
+        "scale": [0.78, 0.78, 0.78]
+      },
+      {
+        "id": "ring",
+        "material": "mat_ring",
+        "mesh": "mesh_ring",
+        "position": [-0.95, 0.1, 0],
+        "rotation": [62, 0, 18],
+        "scale": [2.3, 2.3, 2.3]
+      }
+    ],
+    "samples": 1,
+    "width": 480
+  },
+  "timeline": {
+    "fps": 12,
+    "frames": 24,
+    "height": 280,
+    "tracks": [
+      {
+        "easing": "spline",
+        "keys": [
+          [0, 0, 1.6, 7.2],
+          [11, 1.6, 1.9, 6.9],
+          [23, 2.9, 2.1, 6.4]
+        ],
+        "property": "eye",
+        "target": "camera"
+      },
+      {
+        "easing": "smooth",
+        "keys": [
+          [0, 0, 0.15, 0],
+          [11, 0, 0.1, 0],
+          [23, 0, 0.05, 0]
+        ],
+        "property": "target",
+        "target": "camera"
+      }
+    ],
+    "width": 480
+  },
+  "title": "双星·三维修订样"
+}

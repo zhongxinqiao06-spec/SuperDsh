@@ -7,6 +7,7 @@ from app.infrastructure.errors import DomainError
 from app.modules.billing.service.usage_credit import finish_job
 from app.modules.identity.entity.bo.models import Account
 from app.modules.models.entity.vo.model_vo import CapabilityBinding
+from app.modules.studio.dao.chat_dao import ChatDao
 from app.modules.studio.dao.production_dao import ProductionDao
 from app.modules.studio.dao.studio_dao import StudioDao
 from app.modules.studio.entity.bo.foundation import content_hash
@@ -28,6 +29,15 @@ class JobLifecycleService:
 
     async def authorize(self, account: Account, job: MediaJob, *, write: bool = False) -> None:
         account.require("products.entertainment")
+        if job.chat_thread_id:
+            account.require("studio.projects.read")
+            account.require("sessions.read")
+            account.require("files.read")
+            if write:
+                account.require("studio.projects.write")
+            if job.owner != account.user_id:
+                raise DomainError(404, "制作任务不存在")
+            return
         account.require(
             "studio.projects.write"
             if job.project and write
@@ -73,10 +83,20 @@ class JobLifecycleService:
             job = await ProductionDao(session).job(identity)
         await self.authorize(account, job, write=True)
         fingerprint = content_hash({"job": identity, **body.model_dump()})
+        if job.chat_thread_id:
+            if body.action not in {"cancel", "resume"} or body.providerTask:
+                raise DomainError(422, "对话制作仅支持取消或断点继续")
+            if body.action == "resume":
+                account.require("sessions.run")
+                if self.media.chat_renders is None:
+                    raise DomainError(409, "对话制作暂未开放")
+                await self.media.chat_renders.chat.authorize(
+                    account, job.chat_thread_id, job.payload["bindingId"]
+                )
         # 核对与取消使用数据库已有回执。浏览器不能借供应商共用密钥认领别人的任务。
         receipt_id = job.provider_id
         receipt = self.media.root / (job.id + ".submission.json")
-        if not receipt_id and receipt.is_file():
+        if not job.chat_thread_id and not receipt_id and receipt.is_file():
             saved = json.loads(self.media.cipher.open(receipt.read_text(encoding="utf-8"), job.id))
             receipt_id = (
                 saved.get("task")
@@ -111,7 +131,29 @@ class JobLifecycleService:
                 return previous.result
             if body.revision != job.revision:
                 raise DomainError(409, "任务版本不一致，请刷新")
-            if body.action == "cancel":
+            if job.chat_thread_id:
+                if body.action == "cancel" and job.state in {"rendering", "queued"}:
+                    job.state, job.cancel_requested = "cancelled", True
+                elif body.action == "resume" and job.state == "failed":
+                    threads = ChatDao(session)
+                    thread = await threads.thread(account.user_id, job.chat_thread_id, lock=True)
+                    if (
+                        thread.lifecycle != "active"
+                        or thread.revision != job.payload["baseRevision"]
+                    ):
+                        raise DomainError(409, "作品版本已变化，请重新制作")
+                    if any(
+                        other.state in {"queued", "rendering"}
+                        for other in await threads.renders(account.user_id, job.chat_thread_id)
+                    ):
+                        raise DomainError(409, "此对话已有后台制作任务")
+                    job.state, job.cancel_requested = "queued", False
+                else:
+                    raise DomainError(409, "制作状态已变化，请刷新后重试")
+                job.error = None
+                job.revision += 1
+                job.payload = {**job.payload, "token": None}
+            elif body.action == "cancel":
                 if job.state not in ACTIVE | UNCERTAIN:
                     raise DomainError(409, "任务已结束，无需取消")
                 original = job.state

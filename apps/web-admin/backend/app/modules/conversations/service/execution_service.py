@@ -231,6 +231,9 @@ class ExecutionService:
                 params["_starbridgeProduct"] = "entertainment"
             if row.external_session_id:
                 params["externalSessionId"] = row.external_session_id
+            await self.conversations.guard_operation(
+                account, row, "start" if create else "message", params
+            )
             if not native:
                 params["cwd"] = row.cwd
             if row.agent_binding and self.conversations.prepare_agent:
@@ -376,6 +379,8 @@ class ExecutionService:
         params.pop("_starbridgeProduct", None)
         if native and action == "selections" and row.source.get("product") == "entertainment":
             params["_starbridgeProduct"] = "entertainment"
+        if native and action in {"selections", "notice", "steer", "commands"}:
+            await self.conversations.guard_operation(account, row, action, params)
         if action == "notice":
             action_id = value.get("actionId")
             if not isinstance(action_id, str) or not action_id:

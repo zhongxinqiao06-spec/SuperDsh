@@ -185,6 +185,19 @@ a.mode-card:is(:hover, :focus-visible) .mode-arrow {
   outline: 2px solid var(--ring);
   outline-offset: 3px;
 }
+@container (min-width: 601px) {
+  .mode-grid.with-chat {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 1088px) {
+  .mode-grid.with-chat {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .with-chat .mode-cover {
+    aspect-ratio: 1.85;
+  }
+}
 @container (max-width: 600px) {
   .creation-hero {
     grid-template-columns: 1fr;

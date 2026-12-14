@@ -104,6 +104,7 @@ from app.modules.skills.service.agent_execution_service import AgentExecutionSer
 from app.modules.skills.service.evidence import EvidenceService
 from app.modules.skills.service.management_service import SkillManagementService
 from app.modules.skills.service.runs import SkillRunService
+from app.modules.studio.controller.chat_creation_controller import router as studio_chat_router
 from app.modules.studio.controller.director_context_controller import (
     router as director_context_router,
 )
@@ -112,6 +113,10 @@ from app.modules.studio.controller.production_controller import router as studio
 from app.modules.studio.controller.quick_controller import router as studio_quick_router
 from app.modules.studio.controller.series_controller import router as studio_series_router
 from app.modules.studio.controller.studio_controller import router as studio_router
+from app.modules.studio.service.chat_creation_service import ChatCreationService, load_chat_target
+from app.modules.studio.service.chat_delivery_service import ChatDeliveryService
+from app.modules.studio.service.chat_tool_service import CHAT_AGENT_KEY
+from app.modules.studio.service.chat_work_service import ChatWorkService
 from app.modules.studio.service.director_context_service import DirectorContextService
 from app.modules.studio.service.media_jobs import MediaJobs
 from app.modules.studio.service.studio_agent import StudioAgent
@@ -162,6 +167,9 @@ class Services:
     director_context: DirectorContextService
     agent_execution: AgentExecutionService | None = None
     runtime: RuntimeService | None = None
+    studio_chat: ChatCreationService | None = None
+    chat_delivery: ChatDeliveryService | None = None
+    chat_works: ChatWorkService | None = None
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -277,6 +285,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         aliyun_quota_file=settings.data_dir.parent / "config" / "aliyun-token-plan.json",
     )
     resources.tool_binding_resolver = ToolModelBindingService(model_configurations).freeze
+    resources.dedicated_agents = (CHAT_AGENT_KEY,)
     files = FileService(database, settings.data_dir, cipher)
     agents = AgentService(database, resources, files, identity.audit)
     resources.asset_validator = agents.assets.validate_references
@@ -476,6 +485,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 settings, database, identity, services.model_proxy, agent_execution.callback
             )
             services.runtime.on_prepare = prepare_workspace
+            target = load_chat_target(settings.data_dir)
+            services.chat_works = ChatWorkService(database, files)
+            if target:
+                services.studio_chat = ChatCreationService(
+                    target,
+                    services.runtime,
+                    model_configurations,
+                    conversations,
+                    resources,
+                    extensions,
+                    agent_execution.binding,
+                    evidence,
+                    workers,
+                    services.chat_works,
+                    agent_execution.tools,
+                )
+                services.chat_delivery = ChatDeliveryService(services.studio_chat)
+                media_jobs.chat_renders = services.studio_chat.renders
+                conversations.operation_policy = services.studio_chat.policy
+                agent_execution.binding.preset_filter = services.studio_chat.tools.preset_for
             await identity.initialize()
             await identity.initialize_admin(
                 settings.initial_admin_username,
@@ -657,6 +686,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     for router in (
         studio_router,
+        studio_chat_router,
         studio_quick_router,
         studio_series_router,
         director_context_router,

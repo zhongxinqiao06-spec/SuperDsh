@@ -2,7 +2,16 @@
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, UniqueConstraint, func, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -79,10 +88,28 @@ class MediaJob(Base):
             "request_key",
             "subject",
             unique=True,
-            postgresql_where=text("project IS NULL"),
+            postgresql_where=text("project IS NULL AND chat_thread_id IS NULL"),
+        ),
+        ForeignKeyConstraint(
+            ["chat_thread_id", "owner"],
+            ["studio_chat_threads.id", "studio_chat_threads.owner"],
+            name="fk_media_chat_owner",
+            ondelete="CASCADE",
+        ),
+        Index(
+            "uq_studio_chat_request",
+            "owner",
+            "chat_thread_id",
+            "request_key",
+            "subject",
+            unique=True,
+            postgresql_where=text("chat_thread_id IS NOT NULL"),
         ),
         CheckConstraint(
-            "project IS NOT NULL OR (owner IS NOT NULL AND library_entity IS NOT NULL)",
+            "(chat_thread_id IS NULL AND kind <> 'chat_render' AND "
+            "(project IS NOT NULL OR (owner IS NOT NULL AND library_entity IS NOT NULL))) OR "
+            "(chat_thread_id IS NOT NULL AND owner IS NOT NULL AND kind = 'chat_render' "
+            "AND project IS NULL AND library_entity IS NULL AND provider_id IS NULL)",
             name="ck_studio_job_scope",
         ),
         UniqueConstraint("project", "id"),
@@ -91,6 +118,7 @@ class MediaJob(Base):
     project: Mapped[str | None] = mapped_column(ForeignKey("studio_projects.id"), index=True)
     owner: Mapped[str | None] = mapped_column(ForeignKey("users.id"), index=True)
     library_entity: Mapped[str | None] = mapped_column(ForeignKey("studio_entities.id"))
+    chat_thread_id: Mapped[str | None] = mapped_column()
     cancel_requested: Mapped[bool] = mapped_column(default=False, server_default="false")
     request_key: Mapped[str]
     subject: Mapped[str]

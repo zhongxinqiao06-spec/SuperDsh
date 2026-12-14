@@ -120,6 +120,7 @@ async def job_directory(
     state: Literal[
         "",
         "queued",
+        "rendering",
         "submitting",
         "polling",
         "downloading",
@@ -130,7 +131,7 @@ async def job_directory(
         "cancelled",
         "unaccepted",
     ] = "",
-    kind: Literal["", "video", "speech", "export", "image"] = "",
+    kind: Literal["", "video", "speech", "export", "image", "chat_render"] = "",
     search: Search = "",
 ) -> dict:
     return await request.app.state.services.studio.job_page(

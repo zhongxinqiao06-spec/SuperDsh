@@ -1,0 +1,3176 @@
+{
+  "id": "starbridge.studio-chat",
+  "name": "星桥对话创作",
+  "version": "1.19.0",
+  "description": "图像分析、平面修订、可编辑三维曲面、透明叠层、光影水面、装配体运动、逐帧短片、自由漫游与私有交付",
+  "license": "MIT",
+  "runtime": "python",
+  "entrypoint": "app/modules/studio/service/chat_tool_service.py",
+  "tools": [
+    {
+      "id": "studio_chat_media",
+      "name": "读取对话图片",
+      "description": "仅读取本会话已授权附件。返回实际格式、尺寸、摘要和后续工具使用的 ref。",
+      "guide": "仅读取本会话已授权附件。返回实际格式、尺寸、摘要和后续工具使用的 ref。",
+      "mode": "read",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "attachmentId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "description": "本会话已绑定图片的文件 ID"
+          }
+        },
+        "required": ["attachmentId"]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_inspect",
+      "name": "测量与比较图片",
+      "description": "读取授权图像的真实像素与选区证据，测量颜色和差异。可按帧号提取本会话生成视频的实际解码帧。",
+      "guide": "读取授权图像的真实像素与选区证据，测量颜色和差异。可按帧号提取本会话生成视频的实际解码帧。",
+      "mode": "read",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "本会话返回的完整引用，不接受路径或网址"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["measure", "view", "locate", "diff", "evidence", "frame"],
+            "description": "measure 量取区域，view 裁片，locate 传 color 和可选 tolerance 定位，diff 传 otherRef 比较同尺寸图像。 evidence 生成九宫格、边缘和显著区域证据。frame 需视频 ref 和零基 frame。"
+          },
+          "otherRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "仅 diff 使用，传第二张图的真实 ref。"
+          },
+          "region": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8192
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "原生 JSON 整数数组 [x,y,width,height]，左上原点，宽高为正数。不能传字符串。"
+          },
+          "color": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 7,
+            "description": "十六进制 #RRGGBB"
+          },
+          "tolerance": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255,
+            "description": "0 至 255 的整数，默认 0，按颜色通道容差查找。"
+          },
+          "frame": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 239,
+            "description": "从 0 开始计数，不超过视频总帧数减一。"
+          }
+        },
+        "required": ["action", "ref"],
+        "oneOf": [
+          {
+            "properties": {
+              "action": {
+                "enum": ["measure", "view", "evidence"]
+              }
+            },
+            "maxProperties": 3,
+            "propertyNames": {
+              "enum": ["ref", "action", "region"]
+            }
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "locate"
+              }
+            },
+            "required": ["color"],
+            "propertyNames": {
+              "enum": ["ref", "action", "color", "tolerance"]
+            }
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "diff"
+              }
+            },
+            "required": ["otherRef"],
+            "propertyNames": {
+              "enum": ["ref", "action", "region", "otherRef"]
+            }
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "frame"
+              }
+            },
+            "required": ["frame"],
+            "maxProperties": 3
+          }
+        ]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_review",
+      "name": "核验候选图",
+      "description": "重新读取候选，检查平面标题、对比度和保护区域，核对三维可见性、全片时间基及源稿重绘，或静态验证离线交互作品。",
+      "guide": "重新读取候选，检查平面标题、对比度和保护区域，核对三维可见性、全片时间基及源稿重绘，或静态验证离线交互作品。",
+      "mode": "read",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "本会话返回的完整引用，不接受路径或网址"
+          }
+        },
+        "required": ["ref"]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_draft",
+      "name": "建立对话工作稿",
+      "description": "保存本轮标题、要求和目标像素尺寸，返回 draftRef。续改指明 parentRef。只在独立工作区内派生，不覆盖原件。",
+      "guide": "保存本轮标题、要求和目标像素尺寸，返回 draftRef。续改指明 parentRef。只在独立工作区内派生，不覆盖原件。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 90,
+            "description": "本轮工作稿标题，1 至 90 字。"
+          },
+          "brief": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "本次制作范围、目标与保留项，1 至 2000 字。"
+          },
+          "width": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096,
+            "description": "画布像素宽，1 至 4096 的整数，宽高乘积最多 4194304。"
+          },
+          "height": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096,
+            "description": "画布像素高，1 至 4096 的整数。"
+          },
+          "parentRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "续改时传已生成候选的 ref。首次修改原始附件时省略。"
+          },
+          "policy": {
+            "type": "object",
+            "properties": {
+              "minContrast": {
+                "type": "number",
+                "minimum": 1,
+                "maximum": 21
+              },
+              "safeMargin": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1024
+              },
+              "titleId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "expectedTitle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "lockedIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "minItems": 0,
+                "maxItems": 16
+              },
+              "visibleIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "minItems": 0,
+                "maxItems": 16
+              }
+            },
+            "required": [],
+            "additionalProperties": false,
+            "description": "冻结审图约束对象。lockedIds 锁定图层或三维实例，visibleIds 必须可见。仅平面可传 minContrast、safeMargin 及配对的 titleId、expectedTitle。"
+          },
+          "supports": {
+            "type": "array",
+            "description": "仅三维，传 [{item:实例ID,base:支撑实例ID}]。可选 gap 和 tolerance 为场景单位的期望间距与容差，按世界包围盒近似核验。",
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "item": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "base": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "gap": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 10000
+                },
+                "tolerance": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": ["item", "base"]
+            }
+          }
+        },
+        "required": ["title", "brief", "width", "height"]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_draw",
+      "name": "绘制平面候选",
+      "description": "draw 使用完整画布的图层 spec，edit 以 sourceRef 和 region 为底图和保护范围、spec 使用局部宽高，sheet 比较 2～6 张图。仅绘制候选。",
+      "guide": "draw 使用完整画布的图层 spec，edit 以 sourceRef 和 region 为底图和保护范围、spec 使用局部宽高，sheet 比较 2～6 张图。仅绘制候选。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "draftRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "studio_chat_draft 返回的 draftRef。"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["draw", "edit", "sheet"],
+            "description": "draw 传 spec 原创，edit 传 sourceRef、region 和选区大小的 spec，sheet 仅传 refs。各动作均需 draftRef。"
+          },
+          "spec": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4096
+              },
+              "background": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 9,
+                "description": "#RRGGBB 或 #RRGGBBAA"
+              },
+              "layers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "description": "图层内唯一，使用字母、中文、数字、点、下划线或连字符。"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "rect",
+                        "ellipse",
+                        "polygon",
+                        "line",
+                        "text",
+                        "gradient"
+                      ]
+                    },
+                    "fill": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 9,
+                      "description": "#RRGGBB 或 #RRGGBBAA"
+                    },
+                    "box": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4096
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "radius": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4096
+                    },
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4096
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "minItems": 2,
+                      "maxItems": 128
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 128
+                    },
+                    "x": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4096
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4096
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 8,
+                      "maximum": 256
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "axis": {
+                      "type": "string",
+                      "enum": ["x", "y"]
+                    },
+                    "endFill": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 9,
+                      "description": "#RRGGBB 或 #RRGGBBAA"
+                    }
+                  },
+                  "required": ["id", "type", "fill"]
+                },
+                "minItems": 1,
+                "maxItems": 128
+              }
+            },
+            "required": ["width", "height", "layers"],
+            "description": "传原生 JSON 对象，不要转成字符串。{width,height,background?,layers}。每层含 id,type,fill。rect/ellipse/gradient 用 box:[x,y,w,h]，rect 可加 radius。gradient 需 endFill、axis (x 或 y)。polygon/line 用 points:[[x,y],...]，line 可加 width。text 用 x,y,size,text。"
+          },
+          "sourceRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "仅 edit 使用。传素材或已有候选的 ref，若指定了父版本须与其一致。"
+          },
+          "region": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 8192
+            },
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "原生 JSON 整数数组 [x,y,width,height]，左上原点，宽高为正数。不能传字符串。"
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 180,
+              "description": "本会话返回的完整引用，不接受路径或网址"
+            },
+            "minItems": 2,
+            "maxItems": 6,
+            "description": "2 至 6 个图像 ref 组成的原生 JSON 数组，按展示顺序排列，不要转成字符串。"
+          },
+          "alignEdges": {
+            "type": "boolean",
+            "description": "允许将折线或多边形正好位于右下外沿的顶点移回一个像素。仅 draw、edit。"
+          }
+        },
+        "required": ["draftRef", "action"],
+        "oneOf": [
+          {
+            "properties": {
+              "action": {
+                "const": "draw"
+              }
+            },
+            "required": ["spec"],
+            "maxProperties": 4,
+            "propertyNames": {
+              "enum": ["action", "draftRef", "spec", "alignEdges"]
+            }
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "edit"
+              }
+            },
+            "required": ["spec", "sourceRef", "region"],
+            "maxProperties": 6,
+            "propertyNames": {
+              "enum": [
+                "action",
+                "draftRef",
+                "spec",
+                "sourceRef",
+                "region",
+                "alignEdges"
+              ]
+            }
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "sheet"
+              }
+            },
+            "required": ["refs"],
+            "maxProperties": 3,
+            "propertyNames": {
+              "enum": ["action", "draftRef", "refs"]
+            }
+          }
+        ]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_repair",
+      "name": "定向返修图层",
+      "description": "按父稿实际摘要一次修订多个图层。保存为新候选，反馈差异、复核结果和剩余问题。",
+      "guide": "按父稿实际摘要一次修订多个图层。保存为新候选，反馈差异、复核结果和剩余问题。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "从本会话返回的原稿或候选引用。"
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "description": "父版本或已复核候选的 SHA-256，原样传回。"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "set": {
+                  "type": "object",
+                  "properties": {
+                    "fill": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 9,
+                      "description": "#RRGGBB 或 #RRGGBBAA"
+                    },
+                    "box": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4096
+                      },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "radius": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4096
+                    },
+                    "points": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4096
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "minItems": 2,
+                      "maxItems": 128
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 128
+                    },
+                    "x": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4096
+                    },
+                    "y": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4096
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 8,
+                      "maximum": 256
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "axis": {
+                      "type": "string",
+                      "enum": ["x", "y"]
+                    },
+                    "endFill": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 9,
+                      "description": "#RRGGBB 或 #RRGGBBAA"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false,
+                  "minProperties": 1
+                },
+                "autoContrast": {
+                  "const": true
+                },
+                "replaceBy": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "图层内唯一，使用字母、中文、数字、点、下划线或连字符。"
+                      },
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "rect",
+                          "ellipse",
+                          "polygon",
+                          "line",
+                          "text",
+                          "gradient"
+                        ]
+                      },
+                      "fill": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 9,
+                        "description": "#RRGGBB 或 #RRGGBBAA"
+                      },
+                      "box": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 4096
+                        },
+                        "minItems": 4,
+                        "maxItems": 4
+                      },
+                      "radius": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4096
+                      },
+                      "points": {
+                        "type": "array",
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 4096
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        },
+                        "minItems": 2,
+                        "maxItems": 128
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 128
+                      },
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4096
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 4096
+                      },
+                      "size": {
+                        "type": "integer",
+                        "minimum": 8,
+                        "maximum": 256
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "axis": {
+                        "type": "string",
+                        "enum": ["x", "y"]
+                      },
+                      "endFill": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 9,
+                        "description": "#RRGGBB 或 #RRGGBBAA"
+                      }
+                    },
+                    "required": ["id", "type", "fill"]
+                  },
+                  "minItems": 1,
+                  "maxItems": 32
+                }
+              },
+              "required": ["id"],
+              "additionalProperties": false,
+              "minProperties": 2,
+              "maxProperties": 2
+            },
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "JSON 数组，每项指定 id，并且只用 set 属性对象、autoContrast=true 或 replaceBy 完整图层数组中的一种。禁止修改锁定项。"
+          },
+          "automatic": {
+            "type": "boolean",
+            "const": true,
+            "description": "同意程序自动修正对比度和安全边距时传 true 并省略 changes，最多两轮。未改善保持原稿。"
+          }
+        },
+        "required": ["ref", "sha256"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": ["changes"]
+          },
+          {
+            "required": ["automatic"]
+          }
+        ]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_scene",
+      "name": "三维场景与机位",
+      "description": "构建三维曲面、阵列、透明材质、光雾与水面，按实例、材质或网格 ID 局部返修。返回 PNG 引用、投影与遮挡证据。",
+      "guide": "build 提供 draftRef 与 spec，可用 patch 曲面和 loft 圆端。motions 选择 wave 或 rigid。action=patch 用 mesh:ID 局部修形，禁止改动锁定物件引用的网格。派生机位仅修改 camera。先核对 occlusion 中的投影与透过率，再决定是否修改遮挡源。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["build", "patch"],
+            "description": "build 传 draftRef、spec，patch 传 ref、sha256、changes。"
+          },
+          "draftRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "studio_chat_draft 返回的 draftRef。"
+          },
+          "spec": {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 64,
+                "maximum": 1920
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 64,
+                "maximum": 1920
+              },
+              "samples": {
+                "type": "integer",
+                "enum": [1, 4]
+              },
+              "background": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "horizon": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "ambient": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "camera": {
+                "type": "object",
+                "properties": {
+                  "eye": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -10000,
+                      "maximum": 10000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "target": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -10000,
+                      "maximum": 10000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "fov": {
+                    "type": "number",
+                    "minimum": 20,
+                    "maximum": 95
+                  }
+                },
+                "required": ["eye", "target"],
+                "additionalProperties": false
+              },
+              "light": {
+                "type": "object",
+                "properties": {
+                  "direction": {
+                    "type": "array",
+                    "items": {
+                      "type": "number",
+                      "minimum": -10000,
+                      "maximum": 10000
+                    },
+                    "minItems": 3,
+                    "maxItems": 3
+                  },
+                  "intensity": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 3
+                  },
+                  "color": {
+                    "type": "string",
+                    "minLength": 7,
+                    "maxLength": 7
+                  },
+                  "shadows": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["direction"],
+                "additionalProperties": false
+              },
+              "materials": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "color": {
+                      "type": "string",
+                      "minLength": 7,
+                      "maxLength": 7
+                    },
+                    "gain": {
+                      "type": "number",
+                      "minimum": 0.0625,
+                      "maximum": 32
+                    },
+                    "roughness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "metallic": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "emission": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "surface": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "grid",
+                                "stripes",
+                                "dots",
+                                "label",
+                                "grain",
+                                "gradient",
+                                "radial",
+                                "band"
+                              ]
+                            },
+                            "span": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "minItems": 2,
+                              "maxItems": 2,
+                              "description": "仅 band 必填，沿局部 Y 轴从底端到顶端的归一化起止高度，起点须低于终点。"
+                            },
+                            "color": {
+                              "type": "string",
+                              "minLength": 7,
+                              "maxLength": 7
+                            },
+                            "repeat": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 128
+                              },
+                              "minItems": 2,
+                              "maxItems": 2
+                            },
+                            "fill": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 1
+                            },
+                            "density": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "emission": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 8
+                            },
+                            "seed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 999999
+                            },
+                            "text": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 12
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["kind", "color"],
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": { "kind": { "const": "band" } }
+                              },
+                              "then": { "required": ["span"] },
+                              "else": { "not": { "required": ["span"] } }
+                            }
+                          ],
+                          "if": {
+                            "properties": {
+                              "kind": {
+                                "const": "label"
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 12
+                              }
+                            },
+                            "required": ["text"]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "opacity": {
+                      "type": "number",
+                      "minimum": 0.05,
+                      "maximum": 1
+                    }
+                  },
+                  "required": ["id", "color"],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 64
+              },
+              "meshes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "box",
+                        "sphere",
+                        "cylinder",
+                        "cone",
+                        "torus",
+                        "lathe",
+                        "mesh",
+                        "loft",
+                        "tube",
+                        "patch"
+                      ]
+                    },
+                    "segments": {
+                      "type": "integer",
+                      "minimum": 6,
+                      "maximum": 64
+                    },
+                    "tube": {
+                      "type": "number",
+                      "minimum": 0.05,
+                      "maximum": 0.45
+                    },
+                    "profile": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -10000,
+                          "maximum": 10000
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "minItems": 2,
+                      "maxItems": 64
+                    },
+                    "vertices": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -10000,
+                          "maximum": 10000
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      "minItems": 3,
+                      "maxItems": 2048
+                    },
+                    "faces": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 2047
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      "minItems": 1,
+                      "maxItems": 4096
+                    },
+                    "steps": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 24
+                    },
+                    "caps": {
+                      "type": "boolean"
+                    },
+                    "sections": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -10000,
+                          "maximum": 10000
+                        },
+                        "minItems": 5,
+                        "maxItems": 5
+                      },
+                      "minItems": 2,
+                      "maxItems": 48
+                    },
+                    "axis": {
+                      "anyOf": [
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "twist": {
+                      "type": "number",
+                      "minimum": -3600,
+                      "maximum": 3600
+                    },
+                    "path": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -10000,
+                          "maximum": 10000
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      "minItems": 2,
+                      "maxItems": 48
+                    },
+                    "radius": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 10000
+                    },
+                    "roundStart": {
+                      "type": "boolean"
+                    },
+                    "roundEnd": {
+                      "type": "boolean"
+                    },
+                    "thickness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    "grid": {
+                      "type": "array",
+                      "minItems": 3,
+                      "maxItems": 4,
+                      "items": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 4,
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        }
+                      },
+                      "oneOf": [
+                        {
+                          "items": {
+                            "minItems": 3,
+                            "maxItems": 3
+                          }
+                        },
+                        {
+                          "items": {
+                            "minItems": 4,
+                            "maxItems": 4
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["id", "type"],
+                  "additionalProperties": false,
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["box"]
+                        }
+                      },
+                      "propertyNames": {
+                        "enum": ["id", "type"]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["sphere", "cylinder", "cone"]
+                        },
+                        "segments": {
+                          "type": "integer",
+                          "minimum": 8,
+                          "maximum": 64
+                        }
+                      },
+                      "propertyNames": {
+                        "enum": ["id", "type", "segments"]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["torus"]
+                        },
+                        "segments": {
+                          "type": "integer",
+                          "minimum": 8,
+                          "maximum": 64
+                        }
+                      },
+                      "propertyNames": {
+                        "enum": ["id", "type", "tube", "segments"]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["lathe"]
+                        },
+                        "segments": {
+                          "type": "integer",
+                          "minimum": 8,
+                          "maximum": 64
+                        }
+                      },
+                      "required": ["profile"],
+                      "propertyNames": {
+                        "enum": ["id", "type", "profile", "segments"]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["mesh"]
+                        }
+                      },
+                      "required": ["vertices", "faces"],
+                      "propertyNames": {
+                        "enum": ["id", "type", "vertices", "faces"]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["loft"]
+                        },
+                        "segments": {
+                          "type": "integer",
+                          "minimum": 6,
+                          "maximum": 48
+                        },
+                        "steps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 12
+                        }
+                      },
+                      "required": ["sections"],
+                      "propertyNames": {
+                        "enum": [
+                          "id",
+                          "type",
+                          "sections",
+                          "axis",
+                          "twist",
+                          "segments",
+                          "steps",
+                          "caps",
+                          "roundStart",
+                          "roundEnd"
+                        ]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["tube"]
+                        },
+                        "segments": {
+                          "type": "integer",
+                          "minimum": 6,
+                          "maximum": 48
+                        },
+                        "steps": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 12
+                        }
+                      },
+                      "required": ["path", "radius"],
+                      "propertyNames": {
+                        "enum": [
+                          "id",
+                          "type",
+                          "path",
+                          "radius",
+                          "segments",
+                          "steps",
+                          "caps"
+                        ]
+                      }
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "enum": ["patch"]
+                        },
+                        "steps": {
+                          "type": "integer",
+                          "minimum": 3,
+                          "maximum": 24
+                        }
+                      },
+                      "required": ["grid"],
+                      "propertyNames": {
+                        "enum": ["id", "type", "grid", "steps", "thickness"]
+                      }
+                    }
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 48
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "mesh": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "material": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "position": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "scale": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0.001,
+                        "maximum": 1000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "rotation": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -36000,
+                        "maximum": 36000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  },
+                  "required": ["id", "mesh", "material", "position"],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 512
+              },
+              "time": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 3600
+              },
+              "effects": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "water": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "level": {
+                                "type": "number",
+                                "minimum": -10000,
+                                "maximum": 10000
+                              },
+                              "color": {
+                                "type": "string",
+                                "minLength": 7,
+                                "maxLength": 7
+                              },
+                              "wave": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "reflectivity": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "bounds": {
+                                "anyOf": [
+                                  {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "number",
+                                      "minimum": -10000,
+                                      "maximum": 10000
+                                    },
+                                    "minItems": 4,
+                                    "maxItems": 4
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": ["level"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "fog": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "color": {
+                                "type": "string",
+                                "minLength": 7,
+                                "maxLength": 7
+                              },
+                              "density": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 3
+                              },
+                              "height": {
+                                "type": "number",
+                                "minimum": -10000,
+                                "maximum": 10000
+                              },
+                              "falloff": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 3
+                              }
+                            },
+                            "required": ["color", "density"],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "pointLights": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "position": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -10000,
+                                "maximum": 10000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "color": {
+                              "type": "string",
+                              "minLength": 7,
+                              "maxLength": 7
+                            },
+                            "radius": {
+                              "type": "number",
+                              "minimum": 0.01,
+                              "maximum": 1000
+                            },
+                            "intensity": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 20
+                            }
+                          },
+                          "required": ["position", "color", "radius"],
+                          "additionalProperties": false
+                        },
+                        "minItems": 0,
+                        "maxItems": 8
+                      },
+                      "particles": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": ["mist", "ribbon", "halo"],
+                              "description": "默认 mist 弥散。ribbon 下凹弧带，halo 起伏椭圆环。曲线按 velocity 绝对值最大的分量控制沿轨迹速度，负值反向。"
+                            },
+                            "center": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -10000,
+                                "maximum": 10000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "size": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "exclusiveMinimum": 0,
+                                "maximum": 10000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "count": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 4096
+                            },
+                            "color": {
+                              "type": "string",
+                              "minLength": 7,
+                              "maxLength": 7
+                            },
+                            "velocity": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": -10000,
+                                "maximum": 10000
+                              },
+                              "minItems": 3,
+                              "maxItems": 3
+                            },
+                            "radius": {
+                              "type": "number",
+                              "minimum": 0.001,
+                              "maximum": 50
+                            },
+                            "intensity": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 10
+                            },
+                            "seed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 999999
+                            }
+                          },
+                          "required": ["center", "size", "count", "color"],
+                          "additionalProperties": false
+                        },
+                        "minItems": 0,
+                        "maxItems": 8
+                      },
+                      "bloom": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 3
+                      },
+                      "grade": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 3,
+                        "items": {
+                          "type": "array",
+                          "minItems": 17,
+                          "maxItems": 17,
+                          "items": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 255
+                          }
+                        }
+                      },
+                      "hologram": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "minItems": 0,
+                        "maxItems": 64,
+                        "uniqueItems": true
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "arrays": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "mesh": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "material": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "position": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "scale": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0.001,
+                        "maximum": 1000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "rotation": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -36000,
+                        "maximum": 36000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "count": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 512
+                    },
+                    "step": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "rows": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 512
+                    },
+                    "rowStep": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "mesh",
+                    "material",
+                    "position",
+                    "count",
+                    "step"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 64
+              },
+              "motions": {
+                "type": "array",
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "const": "wave"
+                        },
+                        "objects": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "minItems": 1,
+                          "maxItems": 512,
+                          "uniqueItems": true
+                        },
+                        "period": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 120
+                        },
+                        "phase": {
+                          "type": "number",
+                          "minimum": -36000,
+                          "maximum": 36000
+                        },
+                        "offset": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "travel": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "start": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "end": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "direction": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "angle": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 55
+                        },
+                        "cycles": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 3
+                        },
+                        "ramp": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 4
+                        },
+                        "followers": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 64
+                              },
+                              "anchor": {
+                                "type": "array",
+                                "items": {
+                                  "type": "number",
+                                  "minimum": -10000,
+                                  "maximum": 10000
+                                },
+                                "minItems": 3,
+                                "maxItems": 3
+                              }
+                            },
+                            "required": ["id", "anchor"],
+                            "additionalProperties": false
+                          },
+                          "minItems": 0,
+                          "maxItems": 128
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "objects",
+                        "period",
+                        "start",
+                        "end",
+                        "direction",
+                        "angle"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "type": {
+                          "const": "rigid"
+                        },
+                        "objects": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 64
+                          },
+                          "minItems": 1,
+                          "maxItems": 512,
+                          "uniqueItems": true
+                        },
+                        "period": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 120
+                        },
+                        "phase": {
+                          "type": "number",
+                          "minimum": -36000,
+                          "maximum": 36000
+                        },
+                        "offset": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "travel": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "pivot": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "axis": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        },
+                        "angle": {
+                          "type": "number",
+                          "minimum": -360,
+                          "maximum": 360
+                        }
+                      },
+                      "required": ["type", "objects", "period"],
+                      "additionalProperties": false,
+                      "anyOf": [
+                        {
+                          "required": ["angle"],
+                          "properties": {
+                            "angle": {
+                              "not": {
+                                "const": 0
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "required": ["offset"],
+                          "properties": {
+                            "offset": {
+                              "not": {
+                                "const": [0, 0, 0]
+                              }
+                            }
+                          }
+                        },
+                        {
+                          "required": ["travel"],
+                          "properties": {
+                            "travel": {
+                              "not": {
+                                "const": [0, 0, 0]
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "minItems": 0,
+                "maxItems": 12
+              }
+            },
+            "required": ["width", "height", "camera", "materials", "meshes"],
+            "additionalProperties": false,
+            "description": "三维 JSON 对象，含 width、height、camera、materials、meshes、objects 或 arrays。可选 light、samples、ambient、background、horizon、time、effects 与 motions。Y 轴向上。mesh 类型有 box、sphere、cylinder、cone、torus、lathe、loft、tube、mesh、patch。patch 的 grid 是等长的 3 至 4 行、3 至 4 列三维控制点，steps 3 至 24，thickness 0 至 1000。loft 可设 roundStart、roundEnd 布尔值。材质 opacity 为 0.05 至 1。材质 surface 支持 gradient 和 radial。motions 每组含 type、objects、period，wave 共用弯曲骨架，rigid 整体平移或转动。",
+            "anyOf": [
+              {
+                "required": ["objects"],
+                "properties": {
+                  "objects": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "required": ["arrays"],
+                "properties": {
+                  "arrays": {
+                    "minItems": 1
+                  }
+                }
+              }
+            ]
+          },
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "从本会话返回的原稿或候选引用。"
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "description": "父版本或已复核候选的 SHA-256，原样传回。"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 96
+                },
+                "set": {
+                  "type": "object",
+                  "properties": {
+                    "eye": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "target": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "fov": {
+                      "type": "number",
+                      "minimum": 20,
+                      "maximum": 95
+                    },
+                    "direction": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "intensity": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "color": {
+                      "type": "string",
+                      "minLength": 7,
+                      "maxLength": 7
+                    },
+                    "shadows": {
+                      "type": "boolean"
+                    },
+                    "gain": {
+                      "type": "number",
+                      "minimum": 0.0625,
+                      "maximum": 32
+                    },
+                    "roughness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "metallic": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "emission": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 3
+                    },
+                    "mesh": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "material": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "position": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -10000,
+                        "maximum": 10000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "scale": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": 0.001,
+                        "maximum": 1000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "rotation": {
+                      "type": "array",
+                      "items": {
+                        "type": "number",
+                        "minimum": -36000,
+                        "maximum": 36000
+                      },
+                      "minItems": 3,
+                      "maxItems": 3
+                    },
+                    "surface": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "grid",
+                                "stripes",
+                                "dots",
+                                "label",
+                                "grain",
+                                "gradient",
+                                "radial",
+                                "band"
+                              ]
+                            },
+                            "span": {
+                              "type": "array",
+                              "items": {
+                                "type": "number",
+                                "minimum": 0,
+                                "maximum": 1
+                              },
+                              "minItems": 2,
+                              "maxItems": 2,
+                              "description": "仅 band 必填，沿局部 Y 轴从底端到顶端的归一化起止高度，起点须低于终点。"
+                            },
+                            "color": {
+                              "type": "string",
+                              "minLength": 7,
+                              "maxLength": 7
+                            },
+                            "repeat": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 128
+                              },
+                              "minItems": 2,
+                              "maxItems": 2
+                            },
+                            "fill": {
+                              "type": "number",
+                              "exclusiveMinimum": 0,
+                              "maximum": 1
+                            },
+                            "density": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 1
+                            },
+                            "emission": {
+                              "type": "number",
+                              "minimum": 0,
+                              "maximum": 8
+                            },
+                            "seed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 999999
+                            },
+                            "text": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 12
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["kind", "color"],
+                          "additionalProperties": false,
+                          "allOf": [
+                            {
+                              "if": {
+                                "properties": { "kind": { "const": "band" } }
+                              },
+                              "then": { "required": ["span"] },
+                              "else": { "not": { "required": ["span"] } }
+                            }
+                          ],
+                          "if": {
+                            "properties": {
+                              "kind": {
+                                "const": "label"
+                              }
+                            }
+                          },
+                          "then": {
+                            "properties": {
+                              "text": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 12
+                              }
+                            },
+                            "required": ["text"]
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "opacity": {
+                      "type": "number",
+                      "minimum": 0.05,
+                      "maximum": 1
+                    },
+                    "grid": {
+                      "type": "array",
+                      "minItems": 3,
+                      "maxItems": 4,
+                      "items": {
+                        "type": "array",
+                        "minItems": 3,
+                        "maxItems": 4,
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "minimum": -10000,
+                            "maximum": 10000
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        }
+                      },
+                      "oneOf": [
+                        {
+                          "items": {
+                            "minItems": 3,
+                            "maxItems": 3
+                          }
+                        },
+                        {
+                          "items": {
+                            "minItems": 4,
+                            "maxItems": 4
+                          }
+                        }
+                      ]
+                    },
+                    "sections": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -10000,
+                          "maximum": 10000
+                        },
+                        "minItems": 5,
+                        "maxItems": 5
+                      },
+                      "minItems": 2,
+                      "maxItems": 48
+                    },
+                    "profile": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -10000,
+                          "maximum": 10000
+                        },
+                        "minItems": 2,
+                        "maxItems": 2
+                      },
+                      "minItems": 2,
+                      "maxItems": 64
+                    },
+                    "path": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -10000,
+                          "maximum": 10000
+                        },
+                        "minItems": 3,
+                        "maxItems": 3
+                      },
+                      "minItems": 2,
+                      "maxItems": 48
+                    },
+                    "twist": {
+                      "type": "number",
+                      "minimum": -3600,
+                      "maximum": 3600
+                    },
+                    "thickness": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    "roundStart": {
+                      "type": "boolean"
+                    },
+                    "roundEnd": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [],
+                  "additionalProperties": false,
+                  "minProperties": 1
+                }
+              },
+              "required": ["target", "set"],
+              "additionalProperties": false,
+              "oneOf": [
+                {
+                  "properties": {
+                    "target": {
+                      "const": "camera"
+                    },
+                    "set": {
+                      "propertyNames": {
+                        "enum": ["eye", "target", "fov"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "target": {
+                      "const": "light"
+                    },
+                    "set": {
+                      "propertyNames": {
+                        "enum": ["direction", "intensity", "color", "shadows"]
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "target": {
+                      "minLength": 8,
+                      "maxLength": 71,
+                      "not": {
+                        "enum": [
+                          "camera",
+                          "light",
+                          "mesh:",
+                          "object:",
+                          "material:"
+                        ]
+                      }
+                    },
+                    "set": {
+                      "propertyNames": {
+                        "enum": [
+                          "mesh",
+                          "material",
+                          "position",
+                          "scale",
+                          "rotation"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "target": {
+                      "minLength": 10,
+                      "maxLength": 73,
+                      "not": {
+                        "enum": [
+                          "camera",
+                          "light",
+                          "mesh:",
+                          "object:",
+                          "material:"
+                        ]
+                      }
+                    },
+                    "set": {
+                      "propertyNames": {
+                        "enum": [
+                          "color",
+                          "gain",
+                          "opacity",
+                          "roughness",
+                          "metallic",
+                          "emission",
+                          "surface"
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "properties": {
+                    "target": {
+                      "minLength": 6,
+                      "maxLength": 69,
+                      "not": {
+                        "enum": [
+                          "camera",
+                          "light",
+                          "mesh:",
+                          "object:",
+                          "material:"
+                        ]
+                      }
+                    },
+                    "set": {
+                      "propertyNames": {
+                        "enum": [
+                          "grid",
+                          "sections",
+                          "profile",
+                          "path",
+                          "twist",
+                          "thickness",
+                          "roundStart",
+                          "roundEnd"
+                        ]
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "逐项写 target 与 set。target 可用 camera、light、object:实例ID、material:材质ID 或 mesh:网格ID。材质可改 opacity。网格仅可替换 grid、sections、profile、path、twist、thickness、roundStart、roundEnd 中适用的属性，数组需完整提交。不得修改锁定对象及其共享网格或材质。"
+          }
+        },
+        "required": ["action"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "action": {
+                "const": "build"
+              }
+            },
+            "required": ["draftRef", "spec"],
+            "maxProperties": 3
+          },
+          {
+            "properties": {
+              "action": {
+                "const": "patch"
+              }
+            },
+            "required": ["ref", "sha256", "changes"],
+            "maxProperties": 4
+          }
+        ]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_humanmake",
+      "name": "HumanMake 三维人物",
+      "description": "按姿态、比例、发型、服装和配色生成单个着装成年人的三维试稿。其他题材使用通用场景工具。",
+      "guide": "先用 studio_chat_draft 建立三维工作稿。根据用户动作设计 pose，goal 用于验收。仅在人物为三维主体时使用。核对轮廓、关节与可见性，多机位复核前不得宣称通过。 抓握时同时检查支撑、双指与鞋带的接触实测和局部视图。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "draftRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "本会话 studio_chat_draft 返回的 draftRef，工作稿宽高各为 64~1920。"
+          },
+          "design": {
+            "type": "object",
+            "properties": {
+              "goal": {
+                "type": "string",
+                "enum": ["stand", "gesture", "stride", "bend", "free"]
+              },
+              "pose": {
+                "type": "object",
+                "properties": {
+                  "bend": {
+                    "type": "number",
+                    "minimum": -25,
+                    "maximum": 90
+                  },
+                  "lean": {
+                    "type": "number",
+                    "minimum": -35,
+                    "maximum": 35
+                  },
+                  "turn": {
+                    "type": "number",
+                    "minimum": -65,
+                    "maximum": 65
+                  },
+                  "nod": {
+                    "type": "number",
+                    "minimum": -50,
+                    "maximum": 60
+                  },
+                  "look": {
+                    "type": "number",
+                    "minimum": -85,
+                    "maximum": 85
+                  },
+                  "left": {
+                    "type": "object",
+                    "properties": {
+                      "raiseSide": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 175
+                      },
+                      "forward": {
+                        "type": "number",
+                        "minimum": -55,
+                        "maximum": 160
+                      },
+                      "elbow": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 155
+                      },
+                      "swivel": {
+                        "type": "number",
+                        "minimum": -150,
+                        "maximum": 150
+                      },
+                      "palm": {
+                        "type": "number",
+                        "minimum": -150,
+                        "maximum": 150
+                      },
+                      "wrist": {
+                        "type": "number",
+                        "minimum": -70,
+                        "maximum": 70
+                      },
+                      "hip": {
+                        "type": "number",
+                        "minimum": -40,
+                        "maximum": 130
+                      },
+                      "spread": {
+                        "type": "number",
+                        "minimum": -15,
+                        "maximum": 70
+                      },
+                      "knee": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 155
+                      },
+                      "ankle": {
+                        "type": "number",
+                        "minimum": -50,
+                        "maximum": 50
+                      },
+                      "pinch": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "right": {
+                    "type": "object",
+                    "properties": {
+                      "raiseSide": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 175
+                      },
+                      "forward": {
+                        "type": "number",
+                        "minimum": -55,
+                        "maximum": 160
+                      },
+                      "elbow": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 155
+                      },
+                      "swivel": {
+                        "type": "number",
+                        "minimum": -150,
+                        "maximum": 150
+                      },
+                      "palm": {
+                        "type": "number",
+                        "minimum": -150,
+                        "maximum": 150
+                      },
+                      "wrist": {
+                        "type": "number",
+                        "minimum": -70,
+                        "maximum": 70
+                      },
+                      "hip": {
+                        "type": "number",
+                        "minimum": -40,
+                        "maximum": 130
+                      },
+                      "spread": {
+                        "type": "number",
+                        "minimum": -15,
+                        "maximum": 70
+                      },
+                      "knee": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 155
+                      },
+                      "ankle": {
+                        "type": "number",
+                        "minimum": -50,
+                        "maximum": 50
+                      },
+                      "pinch": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
+              },
+              "stature": {
+                "type": "number",
+                "minimum": 145,
+                "maximum": 205
+              },
+              "build": {
+                "type": "number",
+                "minimum": 0.85,
+                "maximum": 1.2
+              },
+              "hair": {
+                "type": "string",
+                "enum": ["crop", "bob", "swept"]
+              },
+              "skin": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "hairColor": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "top": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "pants": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "shoes": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "outfit": {
+                "type": "string",
+                "enum": ["jacket", "sport", "knit"]
+              },
+              "background": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7
+              },
+              "view": {
+                "type": "string",
+                "enum": ["front", "back", "side", "threeQuarter"]
+              },
+              "grips": {
+                "type": "object",
+                "properties": {
+                  "hand.L": {
+                    "type": "string",
+                    "enum": ["foot.L", "foot.R"]
+                  },
+                  "hand.R": {
+                    "type": "string",
+                    "enum": ["foot.L", "foot.R"]
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false,
+            "description": "人物设计 JSON，字段均可选。goal 可选 stand、gesture（至少一手高于肩）、stride、bend、free。pose 用角度，bend 前倾 -25~90，lean 左倾 -35~35，turn 胸向左转 -65~65，nod 低头 -50~60，look 头向左转 -85~85。pose.left 与 pose.right 以人物自身为准，正面本人左侧在屏幕右。每侧可写 raiseSide 向外抬臂 0~175、forward 前抬臂 -55~160、elbow 屈肘 0~155、swivel 屈肘方向 -150~150（0 向前，正向内）、palm 前臂旋转 -150~150、wrist 腕屈伸 -70~70、hip 大腿前抬 -40~130、spread 侧展 -15~70、knee 屈膝 0~155、ankle 踝背屈 -50~50。stature 身高厘米 145~205，build 体格宽度 0.85~1.2，hair 选 crop、bob、swept，outfit 选 jacket、sport、knit，skin、hairColor、top、pants、shoes、background 均用 #RRGGBB，view 选 front、back、side、threeQuarter。 pinch 0~1 控制拇指与食指捏合。抓取鞋带时可给 grips，键 hand.L 或 hand.R 对应值 foot.L 或 foot.R。两手系同一只鞋时须指向同一脚。"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["draftRef", "design"]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_video",
+      "name": "生成可复编短片",
+      "description": "按原稿重绘各帧，生成 H.264 MP4 候选。可组合三维动作和镜头轨道，需抽帧复核。",
+      "guide": "使用已有候选的 ref 和 sha256。场景 motions 随时间自动求值，仅用内置动作时传 tracks=[]、useMotions=true。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "从本会话返回的原稿或候选引用。"
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "description": "父版本或已复核候选的 SHA-256，原样传回。"
+          },
+          "timeline": {
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 1920,
+                "multipleOf": 2
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 16,
+                "maximum": 1920,
+                "multipleOf": 2
+              },
+              "fps": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 30
+              },
+              "frames": {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 240
+              },
+              "toneHz": {
+                "type": "integer",
+                "minimum": 80,
+                "maximum": 2000
+              },
+              "tracks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 96
+                    },
+                    "property": {
+                      "type": "string",
+                      "enum": [
+                        "offset",
+                        "position",
+                        "rotation",
+                        "scale",
+                        "eye",
+                        "target",
+                        "fov"
+                      ]
+                    },
+                    "easing": {
+                      "type": "string",
+                      "enum": ["smooth", "linear", "spline"]
+                    },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "number",
+                          "minimum": -100000,
+                          "maximum": 100000
+                        },
+                        "minItems": 2,
+                        "maxItems": 4,
+                        "prefixItems": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 239
+                          }
+                        ]
+                      },
+                      "minItems": 2,
+                      "maxItems": 32
+                    }
+                  },
+                  "required": ["target", "property", "keys"],
+                  "additionalProperties": false,
+                  "if": {
+                    "properties": {
+                      "target": {
+                        "const": "camera"
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "property": {
+                        "enum": ["eye", "target", "fov"]
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "property": {
+                        "enum": ["offset", "position", "rotation", "scale"]
+                      },
+                      "easing": {
+                        "enum": ["linear", "smooth"]
+                      }
+                    }
+                  },
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "property": {
+                            "enum": ["offset"]
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "keys": {
+                            "items": {
+                              "minItems": 3,
+                              "maxItems": 3
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "property": {
+                            "enum": ["fov"]
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "keys": {
+                            "items": {
+                              "minItems": 2,
+                              "maxItems": 2
+                            }
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "property": {
+                            "enum": [
+                              "position",
+                              "rotation",
+                              "scale",
+                              "eye",
+                              "target"
+                            ]
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "keys": {
+                            "items": {
+                              "minItems": 4,
+                              "maxItems": 4
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "minItems": 0,
+                "maxItems": 32
+              },
+              "useMotions": {
+                "type": "boolean"
+              }
+            },
+            "required": ["width", "height", "fps", "frames", "tracks"],
+            "additionalProperties": false,
+            "description": "JSON 对象含偶数宽高 width、height、fps、frames、tracks。每条轨道传 target、property、keys，首键帧号 0、末键 frames-1。easing 可选 linear 或 smooth，相机可选 spline。仅当三维原稿已声明 motions 且 useMotions=true 时可传空 tracks。可选 toneHz 仅合成单音。",
+            "anyOf": [
+              {
+                "properties": {
+                  "tracks": {
+                    "minItems": 1
+                  }
+                }
+              },
+              {
+                "required": ["useMotions"],
+                "properties": {
+                  "useMotions": {
+                    "const": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "required": ["ref", "sha256", "timeline"],
+        "additionalProperties": false
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_interaction",
+      "name": "制作离线交互作品",
+      "description": "将同一工程中仅机位不同的图像、可选同源短片与场景几何打包为离线交互 ZIP 候选，支持自由漫游、机位巡游与对照。",
+      "guide": "用 studio_chat_scene 仅改相机，生成 2 至 12 个不同机位。传 views、标题及可选 movieRef。首机位为自由漫游起点，查看 hasRoam 和 ZIP 摘要。浏览器回放需单独验证。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["interaction"],
+            "description": "固定传 interaction，生成私有交互候选。"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 90,
+            "description": "1 至 90 个字符的单行纯文字作品名。"
+          },
+          "views": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                "ref": {
+                  "type": "string",
+                  "minLength": 70,
+                  "maxLength": 70
+                }
+              },
+              "required": ["name", "ref"],
+              "additionalProperties": false
+            },
+            "minItems": 2,
+            "maxItems": 12,
+            "description": "原生 JSON 数组，2 至 12 项，每项为 {name,ref}。名称 1 至 40 字符，ref 为同工作稿仅相机有别的 image_ 引用。首项是自由漫游的初始机位，无需另传几何。"
+          },
+          "movieRef": {
+            "type": "string",
+            "minLength": 70,
+            "maxLength": 70,
+            "description": "可选的同源 video_ 短片完整引用，不传路径或网址。"
+          }
+        },
+        "required": ["action", "title", "views"],
+        "additionalProperties": false
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_publish",
+      "name": "交付候选与可编辑源稿",
+      "description": "用户选定且复核通过后，准备登记私有 PNG、MP4 或离线交互 ZIP 与配套 JSON 源稿。局部编辑源稿可能包含完整底图。须经平台审批，不代表已经入库。",
+      "guide": "用户选定且复核通过后，准备登记私有 PNG、MP4 或离线交互 ZIP 与配套 JSON 源稿。局部编辑源稿可能包含完整底图。须经平台审批，不代表已经入库。",
+      "mode": "action",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ref": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 180,
+            "description": "本轮交付技能中刚通过复核的候选 ref，不能替换为其他版本。"
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "description": "父版本或已复核候选的 SHA-256，原样传回。"
+          }
+        },
+        "required": ["ref", "sha256"]
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read",
+        "files.write"
+      ],
+      "timeoutSeconds": 60,
+      "supportsPreparation": true,
+      "artifactTypes": [
+        "image/png",
+        "application/json",
+        "video/mp4",
+        "application/zip"
+      ]
+    }
+  ]
+}

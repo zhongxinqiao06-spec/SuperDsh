@@ -17,6 +17,26 @@
 - `tests`：全部测试、合成输入及冻结的旧端契约。临时数据库、账号、Home、报告和缓存输出到仓库 `.superdsh-work/web-admin-validation`，不进入源码或生产镜像。
 - `scripts`：TypeScript 构建、配置及启动入口；全局版本读取现有产品 manifest，镜像和工具链版本集中在 `deployment/runtime.json`。
 
+## 对话创作的本机配置
+
+星桥娱乐的对话创作入口默认关闭。需要开通时，在后端实际 `WEB_ADMIN_DATA_DIR` 下放置 `config/studio-chat.json`。使用已核实的平台聊天配置和连接的公开标识、当前修订。下面是字段示例，不能用于登录或直接调用供应商。
+
+```json
+{
+  "connectionId": "example-platform-connection",
+  "connectionRevision": 1,
+  "configurationId": "example-flash-configuration",
+  "configurationRevision": 1,
+  "modelId": "example-flash"
+}
+```
+
+文件不接受密钥。启动后通过 `GET /api/studio/chat/capabilities` 查看当前账号资格。只在首次创建专属线程时初始化本人资源。模型和连接修订变化后需要重新核对配置并重启，既有线程不会自动改用新的模型。撤除配置再重启即可关闭新增入口，历史数据保留。
+
+P1 在娱乐首页为有创作和文件权限且模型配置有效的账号显示第四个入口「对话创作」。从文字或一张参考图开始，选中候选即可用对话局部修改。未保存的草稿从「最近对话」恢复。检查成图后点「保存到我的作品」并确认，系统登记 PNG 和可编辑 JSON 源稿，自动定位到「我的作品」。再次打开同一作品可继续对话或下载历史版本。接口和验证边界见[娱乐需求与设计](../../docs/plans/星桥娱乐/需求与设计.md)。
+
+P2 使用同一入口和配置。可以用对话生成三维场景、MP4 和多机位漫游，或从选中的场景继续制作。预览可切换静帧、三维漫游和离线巡游。服务器以 CPU 执行，视频需要配置好的 FFmpeg。浏览器实时三维视图使用 WebGL2，离线 ZIP 解压后打开 index.html 即可切换机位、播放随包短片或使用软件漫游。每次确认只保存选中成品及其可编辑工程。
+
 ## 本机开发
 
 推荐在两个终端分别使用 **uv 启动后端、npm run dev 启动前端**，无需先 build。需要根工程要求的 Node/Yarn、可用的 uv，以及已运行的 Docker Linux 引擎。

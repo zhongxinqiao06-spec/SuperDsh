@@ -11,6 +11,7 @@ const props = defineProps<{
   busy?: boolean
   to?: string
   kindLabel?: string
+  version?: number
   actionLabel?: string
   coverProjectId?: string | null
 }>()
@@ -31,19 +32,23 @@ watch(
       :aria-label="project.title"
     >
       <div class="project-cover">
-        <StudioMedia
-          v-if="(project.coverJobId || project.coverAssetId) && !unavailable"
-          :project="coverProjectId ?? project.id"
-          :job="project.coverJobId ?? undefined"
-          :asset="project.coverAssetId ?? undefined"
-          kind="video"
-          lazy
-          @unavailable="unavailable = true"
-        />
-        <span v-else class="project-slate" aria-hidden="true"
-          ><strong>{{ project.title }}</strong></span
-        >
-        <span class="project-revision">工程修订 {{ project.revision }}</span>
+        <slot name="cover">
+          <StudioMedia
+            v-if="(project.coverJobId || project.coverAssetId) && !unavailable"
+            :project="coverProjectId ?? project.id"
+            :job="project.coverJobId ?? undefined"
+            :asset="project.coverAssetId ?? undefined"
+            kind="video"
+            lazy
+            @unavailable="unavailable = true"
+          />
+          <span v-else class="project-slate" aria-hidden="true"
+            ><strong>{{ project.title }}</strong></span
+          >
+        </slot>
+        <span class="project-revision">{{
+          version ? '第 ' + version + ' 版' : '工程修订 ' + project.revision
+        }}</span>
         <span v-if="kindLabel" class="project-kind">{{ kindLabel }}</span>
       </div>
       <div class="project-caption">

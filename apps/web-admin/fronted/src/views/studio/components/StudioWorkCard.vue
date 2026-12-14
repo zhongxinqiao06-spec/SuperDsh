@@ -7,6 +7,9 @@ import {
   workStageLabels,
 } from '@/utils/studio/works'
 import StudioProjectCard from './StudioProjectCard.vue'
+import StudioChatImage from './StudioChatImage.vue'
+import { chatFormat } from '@/utils/studio/chat-media'
+import { chatApi } from '@/api/studio/chat-api'
 
 /** 统一目录只呈现真实汇总与有权读取的封面，不以样例填补空态。 */
 defineProps<{ work: WorkSummary; canEdit: boolean; busy: boolean }>()
@@ -15,6 +18,7 @@ const emit = defineEmits<{ archive: [] }>()
 <template>
   <StudioProjectCard
     :project="work"
+    :version="work.version"
     :to="workLocation(work)"
     :kind-label="workModeLabels[work.kind]"
     :action-label="workAction(work, canEdit)"
@@ -23,8 +27,21 @@ const emit = defineEmits<{ archive: [] }>()
     :busy="busy"
     @archive="emit('archive')"
   >
+    <template v-if="work.kind === 'chat' && work.versionId" #cover>
+      <StudioChatImage
+        :path="chatApi.file(work.id, work.versionId, 'cover')"
+        :label="work.title"
+      />
+    </template>
     <template #summary>
-      <template v-if="work.kind === 'series'">
+      <template v-if="work.kind === 'chat'">
+        <span
+          >{{ chatFormat(work.mediaKind).label }} · {{ work.aspectWidth }} ×
+          {{ work.aspectHeight }} px</span
+        >
+        <span>已保存 {{ chatFormat(work.mediaKind).format }} 和可编辑源稿</span>
+      </template>
+      <template v-else-if="work.kind === 'series'">
         <span
           >{{ work.episodeCount }} 集 · 已交付
           {{ work.deliveredCount }} 集</span

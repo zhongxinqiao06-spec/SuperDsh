@@ -1,6 +1,9 @@
-/** 三种作品共用服务端分页，系列子集不重复出现在顶层目录。 */
-export type WorkMode = 'quick' | 'storyboard' | 'series'
+/** 对话只展示已交付主线，系列子集与历史版本不重复出现在顶层目录。 */
+export type WorkMode = 'quick' | 'storyboard' | 'series' | 'chat'
 export interface WorkSummary {
+  mediaKind?: import('./chat').ChatKind
+  version?: number
+  versionId?: string
   kind: WorkMode
   id: string
   title: string

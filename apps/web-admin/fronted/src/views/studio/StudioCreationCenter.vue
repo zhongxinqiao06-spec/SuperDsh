@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted, onScopeDispose } from 'vue'
+import { chatApi } from '@/api/studio/chat-api'
 import { RouterLink } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
 import { useAuthStore } from '@/store/modules/auth-store'
@@ -10,7 +11,15 @@ import { studioArtwork as art } from '@/utils/website/studio-showcase'
 const auth = useAuthStore()
 const writable = computed(() => auth.can('studio.projects.write'))
 const { tr } = usePreferences()
-const modes = [
+const chatEnabled = ref(false)
+const controller = new AbortController()
+onScopeDispose(() => controller.abort())
+onMounted(async () => {
+  if (!writable.value) return
+  const caps = await chatApi.capabilities(controller.signal).catch(() => null)
+  chatEnabled.value = Boolean(caps?.enabled && caps.delivery)
+})
+const standard = [
   {
     id: 'quick',
     title: ['快速创作', 'Quick creation'],
@@ -42,6 +51,23 @@ const modes = [
     path: '/entertainment/series/new',
   },
 ] as const
+const modes = computed(() =>
+  chatEnabled.value && writable.value
+    ? [
+        ...standard,
+        {
+          id: 'chat',
+          title: ['对话创作', 'Chat studio'],
+          copy: [
+            '用对话制作图片、短片和可自由漫游的三维场景。',
+            'Create images, short films and explorable 3D scenes in chat.',
+          ],
+          image: art.animation,
+          path: '/entertainment/chat/new',
+        } as const,
+      ]
+    : standard,
+)
 </script>
 
 <template>
@@ -89,6 +115,7 @@ const modes = [
       </h2>
       <div
         class="mode-grid"
+        :class="{ 'with-chat': modes.length === 4 }"
         role="group"
         :aria-label="tr('选择创作模式', 'Creation modes')"
       >

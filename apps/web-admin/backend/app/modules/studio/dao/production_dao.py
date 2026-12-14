@@ -34,6 +34,7 @@ class ProductionDao:
                     MediaJob.owner == owner,
                     MediaJob.library_entity == entity,
                     MediaJob.project.is_(None),
+                    MediaJob.chat_thread_id.is_(None),
                 )
                 .order_by(MediaJob.updated.desc(), MediaJob.id)
             )

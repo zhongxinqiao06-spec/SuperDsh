@@ -1,6 +1,7 @@
 import type { WorkSummary, WorkMode } from '@/types/studio/works'
 
 export const workModeLabels: Record<WorkMode, string> = {
+  chat: '对话创作',
   quick: '快速视频',
   storyboard: '分镜作品',
   series: '系列短剧',
@@ -14,6 +15,8 @@ export const workStageLabels: Record<string, string> = {
 }
 /** 已有分镜链接保持稳定，系列在整剧内恢复单集上下文。 */
 export function workLocation(work: WorkSummary): string {
+  if (work.kind === 'chat')
+    return '/entertainment/chat/' + encodeURIComponent(work.id)
   if (work.kind === 'series')
     return (
       '/entertainment/series/' +
@@ -32,6 +35,7 @@ export function workLocation(work: WorkSummary): string {
 }
 export function workAction(work: WorkSummary, canEdit: boolean): string {
   if (!canEdit || work.lifecycle === 'archived') return '查看作品'
+  if (work.kind === 'chat') return '继续对话'
   if (work.kind === 'series') {
     if (work.episodeCount > 0 && work.deliveredCount === work.episodeCount)
       return '查看成片'

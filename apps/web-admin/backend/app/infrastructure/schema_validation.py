@@ -9,6 +9,10 @@ from referencing.exceptions import Unresolvable
 from app.infrastructure.errors import DomainError
 
 
+class InvalidToolInput(DomainError):
+    """仅表示工具尚未分派时的 Schema 拒绝，执行中的同名错误不能替代它。"""
+
+
 class JsonSchemaValidator:
     """工具配置与阶段输出共用受限 Schema 校验。"""
 
@@ -53,7 +57,7 @@ class JsonSchemaValidator:
         except ValidationError as error:
             path = ".".join(str(part)[:80] for part in list(error.absolute_path)[:8]) or "$"
             rule = str(error.validator)[:40]
-            raise DomainError(
+            raise InvalidToolInput(
                 422,
                 f"工具参数字段 {path} 不符合 {rule} 规则，请按照工具字段说明修正后提交。",
                 "tool_arguments_invalid",

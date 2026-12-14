@@ -51,6 +51,8 @@ class ResourceService:
     ) -> None:
         self.repository, self.cipher, self.validator = repository, cipher, validator
         self.default_package = default_package
+        # 仅从产品专属入口使用的预置助手仍可冻结绑定，不能进入通用选择列表。
+        self.dedicated_agents: tuple[str, ...] = ()
         self.schemas = schemas or {}
         self.implementations = implementations
         self.asset_validator: (
@@ -467,6 +469,10 @@ class ResourceService:
                 public_resource(resource)
                 for resource in await tx.published_agents()
                 if resource.payload.get("product", "office") == product
+                and not any(
+                    resource.id == str(uuid5(NAMESPACE_URL, resource.owner_id + ":" + key))
+                    for key in self.dedicated_agents
+                )
             ]
 
     async def _published_resources(

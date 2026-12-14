@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 
 from app.modules.studio.entity.do.asset_do import StudioEntity
+from app.modules.studio.entity.do.chat_do import ChatThread
 from app.modules.studio.entity.do.models import MediaJob, StudioAsset, StudioProject, StudioRevision
 
 
@@ -210,7 +211,13 @@ class DirectoryDao:
         return query
 
     def jobs(
-        self, owner: str, state: str, kind: str, search: str, personal: bool = False
+        self,
+        owner: str,
+        state: str,
+        kind: str,
+        search: str,
+        personal: bool = False,
+        chat: bool = False,
     ) -> Select:
         # 汇总只选择展示字段，避免导出工程快照、供应商回执及凭据进入列表数据。
         query = (
@@ -222,26 +229,41 @@ class DirectoryDao:
                 MediaJob.updated,
                 MediaJob.error,
                 MediaJob.subject,
+                MediaJob.chat_thread_id.label("threadId"),
+                case(
+                    (
+                        MediaJob.chat_thread_id.is_not(None),
+                        MediaJob.payload["completed"].as_integer(),
+                    )
+                ).label("completed"),
+                case(
+                    (MediaJob.chat_thread_id.is_not(None), MediaJob.payload["frames"].as_integer())
+                ).label("frames"),
                 MediaJob.payload["recoveryState"].as_string().label("recoveryState"),
                 MediaJob.provider_id.is_not(None).label("hasReceipt"),
                 func.left(
                     case(
                         (MediaJob.kind == "video", MediaJob.payload["prompt"].as_string()),
                         (MediaJob.kind == "speech", MediaJob.payload["text"].as_string()),
+                        (MediaJob.kind == "chat_render", MediaJob.payload["summary"].as_string()),
                         else_="",
                     ),
                     90,
                 ).label("summary"),
                 StudioProject.id.label("project"),
-                func.coalesce(StudioProject.title, StudioEntity.name).label("projectTitle"),
+                func.coalesce(StudioProject.title, StudioEntity.name, ChatThread.title).label(
+                    "projectTitle"
+                ),
                 MediaJob.library_entity.label("entity"),
                 StudioEntity.kind.label("entityKind"),
             )
             .outerjoin(StudioProject, StudioProject.id == MediaJob.project)
             .outerjoin(StudioEntity, StudioEntity.id == MediaJob.library_entity)
+            .outerjoin(ChatThread, ChatThread.id == MediaJob.chat_thread_id)
             .where(
                 or_(
                     StudioProject.owner == owner,
+                    and_(literal(chat), MediaJob.owner == owner, ChatThread.owner == owner),
                     and_(
                         literal(personal),
                         MediaJob.project.is_(None),
@@ -253,7 +275,7 @@ class DirectoryDao:
         )
         if search:
             query = query.where(
-                func.coalesce(StudioProject.title, StudioEntity.name).icontains(
+                func.coalesce(StudioProject.title, StudioEntity.name, ChatThread.title).icontains(
                     search, autoescape=True
                 )
             )

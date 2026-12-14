@@ -1,0 +1,117 @@
+{
+  "brief": "设计一张独立唱片店活动海报，横版 960×560，标题「落日听歌会」，副标题「12.21  19:30  河岸唱片店」。落日与黑胶唱片的图形相互呼应，有大片留白，字体清晰。只要试稿，允许自动返修。",
+  "policy": {
+    "expectedTitle": "落日听歌会",
+    "minContrast": 4.5,
+    "titleId": "title",
+    "visibleIds": ["sun", "vinyl", "vinyl-label", "title", "subtitle", "ground"]
+  },
+  "spec": {
+    "background": "#F7F1E4",
+    "height": 560,
+    "layers": [
+      {
+        "box": [0, 0, 960, 560],
+        "fill": "#F7F1E4",
+        "id": "bg",
+        "type": "rect"
+      },
+      {
+        "box": [580, 120, 280, 280],
+        "fill": "#E8A36B",
+        "id": "sun",
+        "type": "ellipse"
+      },
+      {
+        "box": [130, 200, 320, 320],
+        "fill": "#1C1A19",
+        "id": "vinyl",
+        "type": "ellipse"
+      },
+      {
+        "box": [170, 240, 240, 240],
+        "fill": "#2C2A28",
+        "id": "vinyl-groove-a",
+        "type": "ellipse"
+      },
+      {
+        "box": [215, 285, 150, 150],
+        "fill": "#3A3734",
+        "id": "vinyl-groove-b",
+        "type": "ellipse"
+      },
+      {
+        "box": [265, 335, 50, 50],
+        "fill": "#E8A36B",
+        "id": "vinyl-label",
+        "type": "ellipse"
+      },
+      {
+        "box": [0, 470, 960, 90],
+        "fill": "#D8CBB4",
+        "id": "ground",
+        "type": "rect"
+      },
+      {
+        "fill": "#1C1A19",
+        "id": "title",
+        "size": 96,
+        "text": "落日听歌会",
+        "type": "text",
+        "x": 80,
+        "y": 64
+      },
+      {
+        "fill": "#5A5148",
+        "id": "subtitle",
+        "size": 32,
+        "text": "12.21  19:30  河岸唱片店",
+        "type": "text",
+        "x": 84,
+        "y": 180
+      }
+    ],
+    "width": 960
+  },
+  "title": "落日听歌会",
+  "repair": [
+    {
+      "id": "subtitle",
+      "set": {
+        "fill": "#6B6256"
+      }
+    },
+    {
+      "id": "vinyl",
+      "set": {
+        "box": [130, 230, 320, 320]
+      }
+    },
+    {
+      "id": "vinyl-groove-a",
+      "set": {
+        "box": [170, 270, 240, 240]
+      }
+    },
+    {
+      "id": "vinyl-groove-b",
+      "set": {
+        "box": [215, 315, 150, 150]
+      }
+    },
+    {
+      "id": "vinyl-label",
+      "set": {
+        "box": [265, 365, 50, 50]
+      }
+    }
+  ],
+  "revision": [
+    {
+      "id": "subtitle",
+      "set": {
+        "text": "12.21  20:00  河岸唱片店"
+      }
+    }
+  ]
+}

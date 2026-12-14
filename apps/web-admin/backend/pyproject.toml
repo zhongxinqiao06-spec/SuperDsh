@@ -61,6 +61,9 @@ cache-dir = "../../../.superdsh-work/web-admin-tools/uv-cache"
 # 首次解析动态版本发生在 main.py 之前；仅对本项目元数据构建关闭字节码写入。
 extra-build-variables = { superdsh-web-admin = { PYTHONDONTWRITEBYTECODE = "1" } }
 
+[tool.setuptools.package-data]
+"toolkits.studio_chat" = ["assets/*.npz", "assets/*.md"]
+
 [tool.setuptools.packages.find]
 include = ["app*", "toolkits*"]
 

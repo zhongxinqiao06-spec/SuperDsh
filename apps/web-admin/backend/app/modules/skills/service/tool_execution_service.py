@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from app.infrastructure.database import Database
 from app.infrastructure.errors import DomainError
+from app.infrastructure.schema_validation import InvalidToolInput
 from app.modules.extensions.service.extension_service import ExtensionService
 from app.modules.identity.entity.bo.models import Account
 from app.modules.resources.entity.bo.resources import Binding
@@ -18,6 +19,10 @@ from app.modules.skills.service.binding_service import object_value
 from app.modules.skills.service.control_service import SkillControlService
 from app.modules.skills.service.evidence import EvidenceService
 from app.modules.skills.service.runs import SkillRunService, stable_hash, stages
+
+
+class DraftInputRejected(DomainError):
+    """受信试稿工具明确拒绝了输入且未产生可用结果。超时和未知异常不得使用。"""
 
 
 class ToolExecutionService:
@@ -60,6 +65,26 @@ class ToolExecutionService:
             "result": row.result,
             "skillRunId": row.skill_run_id,
         }
+
+    async def completed_outputs(
+        self, account: Account, binding: Binding
+    ) -> list[dict[str, object]]:
+        """产品只读本人本会话的结构化工具产出，省略输入、确认凭据及内部文件路径。"""
+        account.require("sessions.read")
+        if binding.owner_id != account.user_id:
+            raise DomainError(403, "绑定归属不匹配")
+        await self.resources.authorize_binding(account, binding.id)
+        async with self.repository.transaction() as dao:
+            rows = await dao.list(account.user_id, binding.session_id)
+        return [
+            {
+                "tool": row.tool_id,
+                "time": row.created_at.isoformat(),
+                "output": object_value((row.result or {}).get("structuredContent")),
+            }
+            for row in reversed(rows)
+            if row.state == "completed" and row.binding_id == binding.id
+        ]
 
     def _confirmation(self, row: ToolExecutionRow) -> dict[str, object]:
         revision = object_value((row.result or {}).get("_planRecord")).get("version", 1)
@@ -152,7 +177,29 @@ class ToolExecutionService:
             )
             await dao.save(row)
         if read_only or draft_only:
-            return await self._execute(account, binding, tool, row, run, "inspect")
+            try:
+                return await self._execute(account, binding, tool, row, run, "inspect")
+            except (DraftInputRejected, InvalidToolInput) as error:
+                # 仅无技能阶段副作用的内置试稿能确定失败。中断、收费、确认动作仍保留未知状态。
+                if (
+                    (draft_only or read_only)
+                    and run is None
+                    and error.status == 422
+                    and (
+                        isinstance(error, DraftInputRejected)
+                        or object_value(tool.get("implementation")).get("sourceId")
+                        == "starbridge.studio-chat"
+                    )
+                ):
+                    async with self.repository.transaction() as dao:
+                        await dao.lock(row.id)
+                        rejected = await dao.get(row.id)
+                        if rejected and rejected.state == "outcome_unknown":
+                            rejected.state = "rejected"
+                            rejected.result = {"code": error.code, "detail": error.detail[:1000]}
+                            rejected.updated_at = datetime.now(UTC)
+                            await dao.save(rejected)
+                raise
         try:
             if descriptor.get("supportsPreparation") is True:
                 result = await self._call(account, binding, tool, row, run, "prepare")
@@ -198,6 +245,14 @@ class ToolExecutionService:
             raise
 
     def _replay(self, row: ToolExecutionRow) -> dict[str, object]:
+        if row.state == "rejected":
+            result = row.result or {}
+            code = result.get("code")
+            raise DraftInputRejected(
+                422,
+                str(result.get("detail", "试稿参数无效")),
+                code if isinstance(code, str) else None,
+            )
         if row.state == "completed":
             return {
                 key: value for key, value in (row.result or {}).items() if not key.startswith("_")

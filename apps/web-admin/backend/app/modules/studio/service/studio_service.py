@@ -301,6 +301,7 @@ class StudioService:
                     kind,
                     search,
                     "studio.assets.read" in account.permissions,
+                    {"sessions.read", "files.read"} <= set(account.permissions),
                 ),
                 page,
                 size,

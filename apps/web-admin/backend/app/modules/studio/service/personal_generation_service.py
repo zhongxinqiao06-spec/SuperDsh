@@ -126,6 +126,7 @@ class PersonalGenerationService:
             job = await ProductionDao(session).job(body.job)
             if (
                 job.project is not None
+                or job.chat_thread_id is not None
                 or job.owner != account.user_id
                 or job.library_entity != entity
             ):

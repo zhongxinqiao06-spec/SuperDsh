@@ -50,6 +50,13 @@ class ConversationService:
             Callable[[Account, str, dict[str, object]], Awaitable[dict[str, object]]] | None
         ) = None
         self.binding_guard: Callable[[Account, str], Awaitable[None]] | None = None
+        # 受管会话的用途只能由产品服务写入。策略缺失时关闭该用途，不影响普通会话。
+        self.operation_policy: (
+            Callable[
+                [Account, str, str, str, dict[str, object], dict[str, object]], Awaitable[None]
+            ]
+            | None
+        ) = None
         from app.modules.conversations.service.attachment_access_service import (
             AttachmentAccessService,
         )
@@ -154,6 +161,18 @@ class ConversationService:
         """完整目录与页面查询共用授权和排序，分页不依赖锚点会话存活。"""
         return await self.lists.listing(account, filters, inventory)
 
+    async def guard_operation(
+        self, account: Account, row: SessionRow, action: str, params: dict[str, object]
+    ) -> None:
+        """在原有消息和命令入口执行产品策略，不能靠替换 HTTP 路径绕过。"""
+        purpose = str(row.source.get("purpose", ""))
+        if self.operation_policy:
+            await self.operation_policy(
+                account, purpose, row.id, action, row.agent_binding or {}, params
+            )
+        elif purpose:
+            raise DomainError(409, "该会话的产品能力已关闭")
+
     async def create(
         self,
         account: Account,
@@ -161,6 +180,7 @@ class ConversationService:
         start: bool = True,
         *,
         product: str = "office",
+        purpose: str = "",
     ) -> dict[str, object]:
         account.require("sessions.run")
         account.require("products." + product)
@@ -184,6 +204,10 @@ class ConversationService:
             if isinstance(definition, dict) and definition.get("product", "office") != product:
                 raise DomainError(403, "该智能体未发布到当前产品")
             binding = {**binding, "bindingVersion": 1}
+        if self.operation_policy:
+            await self.operation_policy(account, purpose, "", "create", binding or {}, {})
+        elif purpose:
+            raise DomainError(409, "该会话的产品能力已关闭")
         cwd = (
             str(self.devices.workspace(account.user_id))
             if connector.executor_kind == "server-agent"
@@ -199,6 +223,8 @@ class ConversationService:
                 if legacy and legacy.connector_id == value.connectorId:
                     prior = legacy
             if prior:
+                if prior.source.get("purpose", "") != purpose:
+                    raise DomainError(409, "会话用途或配置已变化，请重新创建")
                 if prior.source.get("product", "office") != product:
                     raise DomainError(409, "clientMessageId 已用于另一个产品的会话")
                 if prior.source.get("historyDeletedAt"):
@@ -257,6 +283,7 @@ class ConversationService:
                     source={
                         "creationFingerprint": fingerprint,
                         "product": product,
+                        **({"purpose": purpose} if purpose else {}),
                         **(
                             {"deferredStart": True}
                             if not start and product == "entertainment"
@@ -438,6 +465,7 @@ class ConversationService:
         if not self.agent_resolver:
             raise DomainError(503, "agent binding unavailable")
         binding = await self.agent_resolver(account, agent_id)
+        await self.guard_operation(account, row, "rebind", binding)
         definition = binding.get("definition")
         if isinstance(definition, dict) and definition.get("product", "office") != row.source.get(
             "product", "office"

@@ -6,6 +6,8 @@ import { showCreditShortfall } from '@/store/modules/credit-shortfall'
 
 /** 领域API调用选项；取消信号向下传播，默认请求有时间上限。 */
 export interface RequestOptions {
+  /** 受保护的图片与源稿也沿用同一续期、失效和错误处理。 */
+  responseType?: 'blob'
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
   auth?: boolean
@@ -26,7 +28,7 @@ export async function request<T>(
   if (options.auth !== false && !token)
     throw new ApiError('请先登录', 401, 'authentication_required')
   const headers = new Headers({
-    accept: 'application/json',
+    accept: options.responseType === 'blob' ? '*/*' : 'application/json',
     'X-SuperDsh-Agent-Preparation': 'deferred',
   })
   if (options.auth !== false && token)
@@ -46,6 +48,7 @@ export async function request<T>(
   const url = apiUrl(path, options.query)
   let response: Response
   let content: string
+  let blob: Blob | undefined
   try {
     response = await fetch(url, init)
     if (
@@ -67,7 +70,9 @@ export async function request<T>(
         response = await fetch(url, init)
       }
     }
-    content = response.status === 204 ? '' : await response.text()
+    if (response.ok && options.responseType === 'blob')
+      blob = await response.blob()
+    content = blob || response.status === 204 ? '' : await response.text()
   } catch (error) {
     if (signal.aborted)
       throw new ApiError(
@@ -86,6 +91,7 @@ export async function request<T>(
     throw new ApiError('账号状态已变化，请重新操作', 0, 'identity_changed')
   }
   if (response.status === 204) return undefined as T
+  if (blob) return blob as T
   let payload: unknown
   try {
     payload = content ? JSON.parse(content) : null
