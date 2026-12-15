@@ -103,6 +103,7 @@ from app.modules.skills.dao.repository import SqlRunRepository
 from app.modules.skills.service.agent_execution_service import AgentExecutionService
 from app.modules.skills.service.evidence import EvidenceService
 from app.modules.skills.service.management_service import SkillManagementService
+from app.modules.skills.service.office_chat_service import OFFICE_AGENT, OfficeChatService
 from app.modules.skills.service.runs import SkillRunService
 from app.modules.studio.controller.chat_creation_controller import router as studio_chat_router
 from app.modules.studio.controller.director_context_controller import (
@@ -113,8 +114,9 @@ from app.modules.studio.controller.production_controller import router as studio
 from app.modules.studio.controller.quick_controller import router as studio_quick_router
 from app.modules.studio.controller.series_controller import router as studio_series_router
 from app.modules.studio.controller.studio_controller import router as studio_router
-from app.modules.studio.service.chat_creation_service import ChatCreationService, load_chat_target
+from app.modules.studio.service.chat_creation_service import ChatCreationService
 from app.modules.studio.service.chat_delivery_service import ChatDeliveryService
+from app.modules.studio.service.chat_model_service import ChatModelService
 from app.modules.studio.service.chat_tool_service import CHAT_AGENT_KEY
 from app.modules.studio.service.chat_work_service import ChatWorkService
 from app.modules.studio.service.director_context_service import DirectorContextService
@@ -168,6 +170,7 @@ class Services:
     agent_execution: AgentExecutionService | None = None
     runtime: RuntimeService | None = None
     studio_chat: ChatCreationService | None = None
+    office_chat: OfficeChatService | None = None
     chat_delivery: ChatDeliveryService | None = None
     chat_works: ChatWorkService | None = None
 
@@ -285,7 +288,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         aliyun_quota_file=settings.data_dir.parent / "config" / "aliyun-token-plan.json",
     )
     resources.tool_binding_resolver = ToolModelBindingService(model_configurations).freeze
-    resources.dedicated_agents = (CHAT_AGENT_KEY,)
+    resources.dedicated_agents = (CHAT_AGENT_KEY, OFFICE_AGENT)
     files = FileService(database, settings.data_dir, cipher)
     agents = AgentService(database, resources, files, identity.audit)
     resources.asset_validator = agents.assets.validate_references
@@ -370,6 +373,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for resource in studio_package["resources"]:
         if "implementation" in resource:
             resource["implementation"]["version"] = studio_manifest["version"]
+    resources.presets.register(studio_package, "director", studio_manifest)
     media_jobs = MediaJobs(
         studio, model_configurations, identity, cipher, settings.data_dir / "studio/media"
     )
@@ -485,26 +489,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 settings, database, identity, services.model_proxy, agent_execution.callback
             )
             services.runtime.on_prepare = prepare_workspace
-            target = load_chat_target(settings.data_dir)
-            services.chat_works = ChatWorkService(database, files)
-            if target:
-                services.studio_chat = ChatCreationService(
-                    target,
-                    services.runtime,
-                    model_configurations,
-                    conversations,
-                    resources,
-                    extensions,
-                    agent_execution.binding,
-                    evidence,
-                    workers,
-                    services.chat_works,
-                    agent_execution.tools,
-                )
-                services.chat_delivery = ChatDeliveryService(services.studio_chat)
-                media_jobs.chat_renders = services.studio_chat.renders
-                conversations.operation_policy = services.studio_chat.policy
-                agent_execution.binding.preset_filter = services.studio_chat.tools.preset_for
             await identity.initialize()
             await identity.initialize_admin(
                 settings.initial_admin_username,
@@ -514,8 +498,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await StartupModelService(database, cipher, identity.role_exists).initialize(
                 settings.model_defaults_file
             )
+            chat_manifest = json.loads(
+                (resource_dir / "extensions/builtin-studio-chat.json").read_text("utf-8")
+            )
+            # 装配只提供执行能力。模型、授权和预置发布版本在实际请求时读取，启动时没有模型也能后续开通。
+            services.chat_works = ChatWorkService(database, files)
+            services.studio_chat = ChatCreationService(
+                services.runtime,
+                model_configurations,
+                conversations,
+                resources,
+                extensions,
+                agent_execution.binding,
+                evidence,
+                workers,
+                services.chat_works,
+                agent_execution.tools,
+            )
+            resources.presets.register(
+                services.studio_chat.package,
+                "creator",
+                chat_manifest,
+                available=services.studio_chat.models.available,
+            )
+            services.chat_delivery = ChatDeliveryService(services.studio_chat)
+            services.model_proxy.request_policy = services.studio_chat.models.request_policy
+            media_jobs.chat_renders = services.studio_chat.renders
+            agent_execution.binding.preset_filter = services.studio_chat.tools.preset_for
+            services.office_chat = OfficeChatService(
+                ChatModelService(model_configurations, services.runtime, product="office"),
+                resources,
+                conversations,
+                office_previews,
+                services.studio_chat.policy,
+            )
+            conversations.operation_policy = services.office_chat.policy
             await navigation.initialize()
             await files.initialize()
+            # 先装配内置工具、身份及文件服务，再准备管理资源。重复启动只复用账号已有版本。
+            for manager in await identity.resource_managers("entertainment"):
+                await resources.initialize_management(manager)
             await devices.operations.initialize()
             await knowledge.initialize(settings.embedding_default)
             await skills.recover()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import hmac
 import json
 import secrets
@@ -17,6 +18,12 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from app.modules.runtime.service.ports import Authorize, ModelProvider
 
 from .protocol import FRAME_LIMIT, Fields, RuntimeFailure, fields
+
+
+def model_fingerprint(catalog: Fields) -> bytes:
+    """仅摘要适配器实际使用的模型声明。时间戳和默认选项变化无需重装供应商。"""
+    payload = json.dumps([catalog.get("scope"), catalog.get("providers")], sort_keys=True)
+    return hashlib.sha256(payload.encode()).digest()
 
 
 class CapabilityServer(uvicorn.Server):
@@ -38,6 +45,7 @@ class ModelGateway:
         self.secret = secrets.token_urlsafe(48)
         self._scope: str | None = None
         self._providers: set[tuple[str, str]] = set()
+        self.catalog_fingerprint = b""
         self._streams: set[asyncio.Task[object]] = set()
         self._closed = False
         self._server: uvicorn.Server | None = None
@@ -76,6 +84,7 @@ class ModelGateway:
                 if isinstance(providers, list)
                 else set()
             )
+            self.catalog_fingerprint = model_fingerprint(catalog)
             return JSONResponse(catalog, headers={"Cache-Control": "no-store"})
         # 来源、作用域与操作白名单先验证；不能用该能力请求任意地址。
         parts = path.split("/")

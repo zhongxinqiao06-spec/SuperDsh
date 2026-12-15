@@ -10,7 +10,7 @@ import uvicorn
 from conftest import bootstrap, grant_studio_points
 from fastapi import FastAPI
 from httpx import AsyncClient
-from studio_chat_live import live_settings, supplied_model  # noqa: F401
+from studio_chat_live import live_settings  # noqa: F401
 from studio_director_live import login_creator
 from test_chat_creation import configure
 
@@ -37,6 +37,8 @@ async def test_browser_service(
     creator = await app.state.services.identity.authenticate(
         client.headers["Authorization"].removeprefix("Bearer ")
     )
+    target = await app.state.services.studio_chat.models.check_configuration(creator)
+    assert target.model_id == live_settings[1]
     client.headers["Authorization"] = admin
     await grant_studio_points(client, creator.user_id, 4000)
     out = Path(os.environ["WEB_ADMIN_VALIDATION_DIR"])

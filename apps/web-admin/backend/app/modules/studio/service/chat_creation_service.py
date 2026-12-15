@@ -1,10 +1,6 @@
 """对话创作专属入口。复用原生会话的用途、幂等收据和绑定，试稿不建作品。"""
 
-from dataclasses import asdict
-from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
-
-from pydantic import BaseModel, ConfigDict, PositiveInt, ValidationError
 
 from app.infrastructure.errors import DomainError
 from app.modules.conversations.entity.vo.conversation_dto import CreateSessionInput
@@ -20,9 +16,8 @@ from app.modules.skills.service.binding_service import (
     object_value,
 )
 from app.modules.skills.service.evidence import EvidenceService
-from app.modules.skills.service.runs import stable_hash
 from app.modules.skills.service.tool_execution_service import ToolExecutionService
-from app.modules.studio.service.chat_model_service import ChatModelService, FlashTarget
+from app.modules.studio.service.chat_model_service import ChatModelService
 from app.modules.studio.service.chat_render_service import ChatRenderService, render_view
 from app.modules.studio.service.chat_tool_service import (
     CHAT_AGENT_KEY,
@@ -31,33 +26,6 @@ from app.modules.studio.service.chat_tool_service import (
 )
 from app.modules.studio.service.chat_work_service import ChatWorkService
 from app.workers.processes import ProcessWorkers
-
-
-class _Target(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid", str_strip_whitespace=True)
-    connectionId: str
-    connectionRevision: PositiveInt
-    configurationId: str
-    configurationRevision: PositiveInt
-    modelId: str
-
-
-def load_chat_target(data_dir: Path) -> FlashTarget | None:
-    """按部署显式开通。仅保存公开身份，未部署时完全不注册新扩展。"""
-    path = data_dir / "config" / "studio-chat.json"
-    if not path.is_file():
-        return None
-    try:
-        config = _Target.model_validate_json(path.read_bytes())
-        return FlashTarget(
-            config.connectionId,
-            config.connectionRevision,
-            config.configurationId,
-            config.configurationRevision,
-            config.modelId,
-        )
-    except (ValueError, ValidationError, OSError):
-        raise RuntimeError("对话创作配置无效，请核对平台连接和模型修订") from None
 
 
 def _require(account: Account) -> None:
@@ -78,7 +46,6 @@ class ChatCreationService:
 
     def __init__(
         self,
-        target: FlashTarget,
         runtime: RuntimeService,
         configurations: ConfigurationService,
         conversations: ConversationService,
@@ -95,9 +62,9 @@ class ChatCreationService:
         self.conversations = conversations
         self.resources = resources
         self.runtime = runtime
-        self.models = ChatModelService(configurations, runtime, target)
-        self.package = load_chat_package()
-        self.purpose = str(self.package["id"]) + ":" + stable_hash(asdict(target))
+        self.models = ChatModelService(configurations, runtime)
+        self.package = load_chat_package(for_creation=True)
+        self.package_id = str(self.package["id"])
         self.tools = register_chat_tools(
             extensions,
             bindings,
@@ -116,6 +83,7 @@ class ChatCreationService:
                     "studio_chat_scene",
                     "studio_chat_video",
                     "studio_chat_interaction",
+                    "studio_chat_program",
                 }
             ),
         )
@@ -155,16 +123,19 @@ class ChatCreationService:
                 raise DomainError(403, "请从对话创作专属入口发起")
             return
         _require(account)
-        if purpose != self.purpose or not self._owns_creator(account, binding):
+        if not purpose.startswith(self.package_id + ":") or not self._owns_creator(
+            account, binding
+        ):
             raise DomainError(409, "创作会话用途或绑定已变化")
         if action == "create":
+            await self.models.verify_default(account, purpose, self.package_id)
             return
         if action not in {"start", "message", "notice"} or params.get("runtimeOptions"):
             raise DomainError(409, "对话创作不允许变更运行参数或智能体")
         selection = (
-            await self.models.select(account)
+            await self.models.select(account, purpose=purpose)
             if action == "start"
-            else await self.models.require_current(account, sid)
+            else await self.models.require_current(account, sid, purpose=purpose)
         )
         supplied = params.get("selections", {})
         if supplied != {} and supplied != {"model": selection}:
@@ -176,17 +147,27 @@ class ChatCreationService:
     async def capabilities(self, account: Account) -> dict[str, object]:
         """资格检查不创建资源、会话或运行端。"""
         _require(account)
-        await self.models.check_configuration(account)
+        target = await self.models.capability_target(account)
+        if target is None:
+            return {"enabled": False}
         return {
             "enabled": True,
-            "modelId": self.models.target.model_id,
+            "modelId": target.model_id,
             "outputs": ["png-preview", "scene", "video", "interaction"],
             "delivery": "files.write" in account.permissions,
         }
 
+    async def refresh_tools(self, account: Account) -> dict[str, int]:
+        """仅由本人确认后更新已初始化的预置包，不重绑历史会话或重发创作请求。"""
+        _require(account)
+        await self.models.check_configuration(account)
+        updated = await self.resources.refresh_product_tools(account, self.package)
+        return {"updatedTools": updated}
+
     async def create(self, account: Account, key: str) -> dict[str, object]:
         """预置包按当前用户幂等初始化，不创建导演工程、不覆盖已有资源。"""
-        await self.capabilities(account)
+        _require(account)
+        target = await self.models.check_configuration(account)
         agent = (await self.resources.initialize_product(account, self.package))["creator"]
         bundle = await self.resources.published_bundle(account, agent)
         await self.resources.validate_product_binding(account, self.package, bundle)
@@ -205,7 +186,7 @@ class ChatCreationService:
             ),
             start=False,
             product="entertainment",
-            purpose=self.purpose,
+            purpose=target.purpose(self.package_id),
         )
         sid = str(object_value(result["session"])["id"])
         await self._thread(account, sid)
@@ -214,7 +195,7 @@ class ChatCreationService:
 
     async def detail(self, account: Account, sid: str) -> dict:
         """候选只认本人冻结工具的成功回执，排除裁片、联系表和模型声称的链接。"""
-        bundle = await self._thread(account, sid)
+        bundle, _ = await self._thread(account, sid)
         result = await self.works.detail(account, sid, work=False)
         items: dict[str, dict] = {}
         stages: dict[str, str] = {}
@@ -241,6 +222,7 @@ class ChatCreationService:
                     "studio_chat_scene": "scene",
                     "studio_chat_video": "video",
                     "studio_chat_interaction": "interaction",
+                    "studio_chat_program": "interaction",
                 }.get(name)
                 if kind and data.get("candidate") is True:
                     if not ref.startswith(("image" if kind == "scene" else kind) + "_"):
@@ -302,37 +284,41 @@ class ChatCreationService:
         binding = await self.tools.bindings.frozen(account, sid)
         return await self.tools.media(account, sid, binding.id, candidate, role)
 
-    async def _thread(self, account: Account, sid: str) -> dict[str, object]:
+    async def _thread(self, account: Account, sid: str) -> tuple[dict[str, object], str]:
         _require(account)
         row = await self.conversations.own(account, sid, "sessions.run")
         binding = row.agent_binding or {}
+        purpose = row.source.get("purpose")
         if (
             row.source.get("product") != "entertainment"
-            or row.source.get("purpose") != self.purpose
+            or not isinstance(purpose, str)
+            or not purpose.startswith(self.package_id + ":")
             or not self._owns_creator(account, binding)
         ):
             raise DomainError(404, "找不到本人的对话创作会话")
         if row.archived or not row.takeover:
             raise DomainError(409, "该对话已归档或只读")
-        return binding
+        return binding, purpose
 
-    async def authorize(self, account: Account, sid: str, binding_id: str) -> None:
+    async def authorize(self, account: Account, sid: str, binding_id: str) -> str:
         """候选读取和工具执行前后都重新读取线程与冻结绑定。"""
-        if not binding_id or (await self._thread(account, sid)).get("bindingId") != binding_id:
+        binding, purpose = await self._thread(account, sid)
+        if not binding_id or binding.get("bindingId") != binding_id:
             raise DomainError(409, "对话创作绑定已变化")
+        return purpose
 
     async def runtime_state(self, account: Account, sid: str, prepare: bool) -> dict[str, object]:
         """准备过程异步返回，运行后验证模型目录，失败不自动换模型。"""
-        await self._thread(account, sid)
-        await self.models.check_configuration(account)
+        _, purpose = await self._thread(account, sid)
+        await self.models.check_configuration(account, purpose=purpose)
         state = await (
             self.runtime.prepare(account.user_id) if prepare else self.runtime.view(account.user_id)
         )
         if state.get("status") == "running":
-            await self.models.select(account)
+            await self.models.select(account, purpose=purpose)
         return {"agent": state}
 
     async def preview(self, account: Account, sid: str, ref: str) -> bytes:
         """只返回本人线程的候选 PNG，文件路径、源稿及原附件均不可用。"""
-        binding = await self._thread(account, sid)
+        binding, _ = await self._thread(account, sid)
         return await self.tools.preview(account, sid, str(binding.get("bindingId") or ""), ref)

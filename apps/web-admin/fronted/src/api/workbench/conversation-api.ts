@@ -12,6 +12,16 @@ import type { AgentList } from '@/types/agents/agents'
 
 /** 工作台传输契约不包含 UI 状态或执行重试，副作用保留调用方稳定操作 ID。 */
 export const conversationApi = {
+  officeCreation: (signal: AbortSignal) =>
+    request<{ enabled: boolean; modelId?: string; formats?: string[] }>(
+      '/office/chat/capabilities',
+      { signal },
+    ),
+  createOffice: (body: Record<string, unknown>) =>
+    request<{ session: WorkspaceSession }>('/office/chat/threads', {
+      method: 'POST',
+      body,
+    }),
   agents: (signal?: AbortSignal) =>
     request<AgentList>('/agents', { query: { pageSize: 100 }, signal }),
   devices: (signal?: AbortSignal) =>

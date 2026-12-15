@@ -3,6 +3,7 @@ import { productManagementApi } from '@/api/products/management-api'
 import { useCurrentProduct } from '@/composables/console/use-current-product'
 import { useResource } from '@/composables/use-resource'
 import { useMutation } from '@/composables/use-mutation'
+import { useCreationSettings } from '@/composables/products/use-creation-settings'
 import type { Capability } from '@/types/models/models'
 
 /** 只从服务端分配的模型池挑选；null 表示恢复平台默认。 */
@@ -12,6 +13,7 @@ export function useProductDefaults() {
     productManagementApi.defaults(product.value, signal),
   )
   const mutation = useMutation()
+  const notify = useCreationSettings()
   const editing = ref<Capability | null>(null),
     selection = ref('')
   const rows = computed(() => {
@@ -49,16 +51,18 @@ export function useProductDefaults() {
   }
   async function save() {
     const capability = editing.value
+    const target = product.value
     if (
       capability &&
       (await mutation.run(() =>
         productManagementApi.setDefault(
-          product.value,
+          target,
           capability,
           selection.value || null,
         ),
       ))
     ) {
+      if (capability === 'chat') notify(target)
       editing.value = null
       await resource.reload()
     }

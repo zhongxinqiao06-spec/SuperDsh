@@ -34,3 +34,4 @@ apps/admin/server/contracts/legacy-routes.json
 # Frozen serialized descriptor order is part of the existing tool package digest.
 apps/admin/server/extensions/builtin-tools-v2.json
 apps/admin/server/extensions/builtin-tools-v2-initial.json
+apps/web-admin/backend/toolkits/studio_chat/assets/three-r128.min.js

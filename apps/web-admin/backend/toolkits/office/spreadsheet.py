@@ -218,7 +218,11 @@ def _recalculate(
 
 
 def create_workbook(
-    value: object, inputs: list[InputFile], template: InputFile | None = None
+    value: object,
+    inputs: list[InputFile],
+    template: InputFile | None = None,
+    *,
+    linked: bool = False,
 ) -> Artifact:
     """方案执行有界且确定性；模板保留原工作表，生成结果不能覆盖已有Sheet。"""
     plan = record(
@@ -308,6 +312,12 @@ def create_workbook(
     ]
     provenance = workbook.create_sheet(_name(workbook, "来源与异常"))
     write_provenance(provenance, plan, inputs, template, issues)
+    if linked:
+        from toolkits.office.linked_summary import link_sums
+        from toolkits.office.spreadsheet_provenance import paginate
+
+        link_sums(generated, definitions, expected)
+        paginate(provenance)
     output = io.BytesIO()
     try:
         workbook.save(output)

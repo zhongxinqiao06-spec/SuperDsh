@@ -72,6 +72,17 @@ const pending: Delivery = {
 }
 let chat: ReturnType<typeof useStudioChat>
 let release: () => void
+function mountChat(thread: string) {
+  const wrapper = mount(
+    defineComponent({
+      setup() {
+        chat = useStudioChat(thread, '')
+        return () => h('div')
+      },
+    }),
+  )
+  release = () => wrapper.unmount()
+}
 
 describe('对话创作', () => {
   beforeEach(async () => {
@@ -83,18 +94,59 @@ describe('对话创作', () => {
       },
     )
     vi.mocked(chatApi.detail).mockImplementation(async () => ({ ...detail }))
-    const wrapper = mount(
-      defineComponent({
-        setup() {
-          chat = useStudioChat('first', '')
-          return () => h('div')
-        },
-      }),
-    )
-    release = () => wrapper.unmount()
+    mountChat('first')
     await flushPromises()
   })
   afterEach(() => release())
+  it('已绑定的会话不跟随新默认，原模型授权撤回后仍保留历史和输入', async () => {
+    const selected = chat.shown?.ref
+    chat.text = '继续编辑以前的候选'
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(chatApi.capabilities).not.toHaveBeenCalled()
+    expect(chatApi.runtime).not.toHaveBeenCalled()
+    vi.mocked(chatApi.runtime).mockRejectedValueOnce(
+      new Error('模型授权已撤回'),
+    )
+    await chat.send()
+    expect(chat.error).toBe('模型授权已撤回')
+    expect(chat.sid).toBe('first')
+    expect(conversationApi.send).not.toHaveBeenCalled()
+    expect(chat.shown?.ref).toBe(selected)
+    expect(chat.text).toBe('继续编辑以前的候选')
+  })
+  it('新建页忽略过期授权，停用时保留附件和输入，恢复后不自动发送', async () => {
+    release()
+    mountChat('')
+    await flushPromises()
+    chat.text = '海上的灯塔'
+    chat.attach(new File(['image'], 'idea.png', { type: 'image/png' }))
+    let finish!: () => void
+    vi.mocked(chatApi.capabilities)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve({ enabled: true, delivery: true })
+          }),
+      )
+      .mockResolvedValueOnce({ enabled: false })
+    window.dispatchEvent(new Event('focus'))
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    finish()
+    await flushPromises()
+    expect(chat.locked).toBe(true)
+    expect(chat.error).toContain('暂时无法开始')
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(chat.error).toBe('')
+    expect(chat.locked).toBe(false)
+    expect(chat.file?.name).toBe('idea.png')
+    expect(chat.text).toBe('海上的灯塔')
+    expect(chatApi.runtime).not.toHaveBeenCalled()
+    expect(conversationApi.send).not.toHaveBeenCalled()
+    expect(chatApi.capabilities).toHaveBeenCalledTimes(4)
+  })
   it('后台结果进入候选，保留已选画面和输入，结束后停止查询', async () => {
     vi.useFakeTimers()
     try {

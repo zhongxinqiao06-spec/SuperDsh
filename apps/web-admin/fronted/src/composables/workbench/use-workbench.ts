@@ -21,6 +21,7 @@ import {
   canControlSession,
 } from '@/utils/workbench/session-access'
 import { useSessionStream } from '@/composables/workbench/use-session-stream'
+import { useCreationSettings } from '@/composables/products/use-creation-settings'
 import { useRuntimeSelections } from '@/composables/workbench/use-runtime-selections'
 import { useSessionActions } from './use-session-actions'
 import { useSessionLifecycle } from '@/composables/workbench/use-session-lifecycle'
@@ -64,6 +65,52 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
   const models = ref<RuntimeCatalog>({}),
     permissions = ref<RuntimeCatalog>({})
   const draft = computed(() => drafts.draft(selected.value || draftKey.value))
+  const creativeDraft = ref(false)
+  const creative = computed(() =>
+    selected.value
+      ? snapshot.value?.session.officeCreation === true
+      : creativeDraft.value,
+  )
+  const officeDefault = ref(''),
+    officeUnavailable = ref('')
+  // 默认模型被停用时保留创作意图，禁止将原草稿悄悄改发为普通对话。
+  const officeBlocked = computed(
+    () => !selected.value && creativeDraft.value && !officeDefault.value,
+  )
+  let officeRequest = 0
+  async function checkOffice() {
+    const request = ++officeRequest
+    if (
+      ![
+        'products.office',
+        'sessions.run',
+        'sessions.read',
+        'files.read',
+        'files.write',
+        'models.use',
+      ].every((p) => auth.can(p))
+    ) {
+      officeDefault.value = ''
+      officeUnavailable.value = ''
+      return
+    }
+    const identity = sessionController.generation
+    const current = () =>
+      !abort.signal.aborted &&
+      identity === sessionController.generation &&
+      request === officeRequest
+    try {
+      const result = await conversationApi.officeCreation(abort.signal)
+      if (!current()) return
+      officeDefault.value = result.enabled ? (result.modelId ?? '') : ''
+      officeUnavailable.value = ''
+    } catch (e) {
+      if (!current()) return
+      officeDefault.value = ''
+      officeUnavailable.value = errorMessage(e)
+    }
+  }
+  useCreationSettings(() => void checkOffice(), 'office')
   const permission = computed({
     get: () => draft.value.permissionId ?? '',
     set: (value: string) => {
@@ -130,6 +177,9 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
       error.value = message
     },
   })
+  const officeModel = computed(() =>
+    selected.value ? runtimeSelections.sessionModel.value : officeDefault.value,
+  )
 
   async function run(action: () => Promise<void>): Promise<void> {
     const identity = sessionController.generation
@@ -270,6 +320,7 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
     })
   }
   function fresh(navigate = true): void {
+    creativeDraft.value = false
     if (navigate) void router.replace('/workspace')
     stream.disconnect()
     selectionGeneration++
@@ -332,6 +383,7 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
   }
   async function send(): Promise<void> {
     if (
+      officeBlocked.value ||
       !auth.can('sessions.run') ||
       !auth.can('models.use') ||
       preparingSubmission.value ||
@@ -340,9 +392,10 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
       return
     const identity = sessionController.generation
     if (
-      view === 'home' &&
+      (view === 'home' || creative.value) &&
       (draft.value.text.trim() || draft.value.files.length) &&
-      (!draft.value.deviceId ||
+      (creative.value ||
+        !draft.value.deviceId ||
         draft.value.deviceId === runtime.agent?.connectorId ||
         devices.value.find((device) => device.id === draft.value.deviceId)
           ?.executorKind === 'server-agent') &&
@@ -371,12 +424,13 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
   }
   async function submitDraft(): Promise<void> {
     if (
+      officeBlocked.value ||
       sending.value ||
       !canComposeSession(snapshot.value?.session) ||
       (!draft.value.text.trim() && !draft.value.files.length)
     )
       return
-    if (runtimeSelections.modelUnavailable.value) {
+    if (!creative.value && runtimeSelections.modelUnavailable.value) {
       error.value = '所选模型已不可用，请在下方重新选择后发送。'
       return
     }
@@ -388,11 +442,12 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
           projects.value,
           runtime.agent,
         )
-    if (!selected.value && !target) {
+    if (!selected.value && !target && !creative.value) {
       error.value = '请先在设备下选择有效项目；尚无项目时请先创建项目。'
       return
     }
     sending.value = true
+    const useOffice = creative.value
     const current = draft.value,
       text = current.text,
       files = [...current.files],
@@ -415,6 +470,7 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
       ) ||
       ''
     const signature = JSON.stringify([
+      useOffice,
       selected.value,
       current.deviceId,
       target?.projectId,
@@ -458,10 +514,12 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
         attachments.push(uploaded)
       }
       if (!currentIdentity()) return
-      const selections = {
-        ...(current.modelId ? { model: current.modelId } : {}),
-        ...(permission.value ? { permission: permission.value } : {}),
-      }
+      const selections = useOffice
+        ? {}
+        : {
+            ...(current.modelId ? { model: current.modelId } : {}),
+            ...(permission.value ? { permission: permission.value } : {}),
+          }
       let createdId = id
       if (id)
         await conversationApi.send(id, {
@@ -471,16 +529,22 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
           selections,
         })
       else {
-        const created = await conversationApi.create({
-          ...target!,
-          ...(agentId.value ? { agentDefinitionId: agentId.value } : {}),
-          runtimeId: 'dsh',
-          runtime: 'dsh',
-          clientMessageId: submission.id,
-          text,
-          attachments,
-          selections,
-        })
+        const created = useOffice
+          ? await conversationApi.createOffice({
+              text,
+              clientMessageId: submission.id,
+              attachments,
+            })
+          : await conversationApi.create({
+              ...target!,
+              ...(agentId.value ? { agentDefinitionId: agentId.value } : {}),
+              runtimeId: 'dsh',
+              runtime: 'dsh',
+              clientMessageId: submission.id,
+              text,
+              attachments,
+              selections,
+            })
         createdId = created.session.id
       }
       if (identity !== sessionController.generation) return
@@ -493,8 +557,8 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
       if (view === 'home' && !id) {
         Object.assign(drafts.draft(createdId), {
           deviceId: current.deviceId,
-          modelId: displayedModel,
-          permissionId: displayedPermission,
+          modelId: useOffice ? '' : displayedModel,
+          permissionId: useOffice ? '' : displayedPermission,
         })
         // 跳转前已结算草稿，由目标页面独占订阅与快照装配。
         await router.push(`/workspace/session/${encodeURIComponent(createdId)}`)
@@ -513,8 +577,8 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
           if (!currentIdentity() || selected.value !== id) return
           Object.assign(drafts.draft(createdId), {
             deviceId: current.deviceId,
-            modelId: displayedModel,
-            permissionId: displayedPermission,
+            modelId: useOffice ? '' : displayedModel,
+            permissionId: useOffice ? '' : displayedPermission,
           })
           await select(createdId, initial)
         }
@@ -639,6 +703,9 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
     // 同账号刷新令牌、刷新权限不构成换号，不能抹去当前任务和历史。
     if (accountGeneration === sessionController.generation) return
     accountGeneration = sessionController.generation
+    creativeDraft.value = false
+    officeDefault.value = ''
+    officeUnavailable.value = ''
     selectionGeneration++
     listingGeneration++
     catalogGeneration++
@@ -661,6 +728,7 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
     },
   )
   onMounted(() => {
+    void checkOffice()
     void run(async () => {
       busy.value = true
       try {
@@ -696,6 +764,12 @@ export function useWorkbench(view: 'workspace' | 'home' = 'workspace') {
   })
   return {
     interrupting: lifecycle.interrupting,
+    creativeDraft,
+    creative,
+    officeModel,
+    officeBlocked,
+    officeUnavailable,
+    preparingSubmission,
     runtimeReadiness,
     refreshSnapshot,
     takingOver,

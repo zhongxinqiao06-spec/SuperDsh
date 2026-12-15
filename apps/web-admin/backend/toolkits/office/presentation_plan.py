@@ -213,6 +213,7 @@ def presentation_plan(value: object) -> dict[str, object]:
                 "notes",
                 "sourceIds",
                 "template",
+                "art",
             },
         )
         identifier, kind = text(slide.get("id"), "页面标识", 100), slide.get("kind")
@@ -223,6 +224,7 @@ def presentation_plan(value: object) -> dict[str, object]:
             "chart",
             "image",
             "design",
+            "story",
         }:
             raise DomainError(422, "页面标识重复或类型无效")
         seen.add(identifier)
@@ -249,6 +251,18 @@ def presentation_plan(value: object) -> dict[str, object]:
             parsed["sourceIds"] = [
                 text(source, "来源标识", 200) for source in sequence(slide["sourceIds"], "来源", 50)
             ]
+        if kind == "story":
+            from toolkits.office.story_art import art_plan
+
+            if (
+                "template" in slide
+                or not isinstance(slide.get("body"), list)
+                or not 1 <= len(slide["body"]) <= 3
+            ):
+                raise DomainError(422, "插画页仅支持独立画幅及 1 到 3 条正文")
+            parsed["art"] = art_plan(slide.get("art"))
+        elif "art" in slide:
+            raise DomainError(422, "只有插画页可使用 art")
         if kind == "design":
             if parsed.get("body"):
                 raise DomainError(422, "设计页正文应放入组件")

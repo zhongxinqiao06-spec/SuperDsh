@@ -1,5 +1,6 @@
 """来源目录、安装发布与版本解析，管理配置和执行权限保持分离。"""
 
+import asyncio
 import copy
 import io
 import json
@@ -68,12 +69,32 @@ class ExtensionService:
         self.builtins[source] = definition
         self.executors[source] = executor
 
+    def _require_external(self, identifier: str) -> None:
+        """预留来源也不能被同名第三方包、MCP 连接或历史安装记录接管。"""
+        if identifier in self.builtins:
+            raise DomainError(409, "不能覆盖内置扩展")
+
+    def _check_package_source(self, data: bytes) -> None:
+        # 在安装依赖和健康检查前核对实际来源，即使上传时未声明 expectedSourceId。
+        # 这里只读取清单，安装器仍负责校验完整归档及不可变版本。
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                item = archive.getinfo("superdsh-extension.json")
+                if item.file_size > 64 * 1024 * 1024:
+                    raise DomainError(413, "归档解压内容超过限制")
+                manifest = json.loads(archive.read(item))
+        except (zipfile.BadZipFile, RuntimeError, OSError, KeyError, ValueError) as error:
+            raise DomainError(422, "扩展缺少有效的superdsh-extension.json") from error
+        if isinstance(manifest, dict):
+            self._require_external(str(manifest.get("id")))
+
     async def list(self, account: Account) -> List[dict[str, object]]:
         """平台扩展目录包含维护诊断，仅授权给扩展管理员。"""
         account.require("extensions.manage")
         return await self._sources()
 
     async def _sources(self) -> List[dict[str, object]]:
+        manifests = list(self.builtins.values())
         result: List[dict[str, object]] = [
             {
                 "id": manifest["id"],
@@ -95,10 +116,12 @@ class ExtensionService:
                 "createdAt": "",
                 "updatedAt": "",
             }
-            for manifest in self.builtins.values()
+            for manifest in manifests
         ]
         async with self.database.sessions.begin() as session:
             for source in await ExtensionDao.sources(session):
+                if source.id in self.builtins:
+                    continue
                 versions = await ExtensionDao.versions(session, source.id)
                 active = next(
                     (item for item in versions if item.version == source.active_version), None
@@ -159,8 +182,7 @@ class ExtensionService:
         endpoint: str | None = None,
         token: str | None = None,
     ) -> None:
-        if identifier in self.builtins:
-            raise DomainError(409, "不能覆盖内置扩展")
+        self._require_external(identifier)
         async with self.database.sessions.begin() as session:
             await lock_transaction(session, "extension:" + identifier)
             old = await ExtensionDao.source(session, identifier)
@@ -207,7 +229,11 @@ class ExtensionService:
     async def install(self, account: Account, body: InstallInput) -> dict[str, object]:
         """安装包与当前来源身份匹配后发布；安装失败不修改来源记录。"""
         account.require("extensions.manage")
-        result = await self.installer.install(decode_archive(body.contentBase64, 16 * 1024 * 1024))
+        if body.expectedSourceId:
+            self._require_external(body.expectedSourceId)
+        data = decode_archive(body.contentBase64, 16 * 1024 * 1024)
+        await asyncio.to_thread(self._check_package_source, data)
+        result = await self.installer.install(data)
         manifest = result.manifest
         if body.expectedSourceId and manifest["id"] != body.expectedSourceId:
             raise DomainError(409, "上传包不属于所选扩展来源")
@@ -229,6 +255,7 @@ class ExtensionService:
     ) -> str | None:
         if supplied is not None or identifier is None:
             return supplied
+        self._require_external(identifier)
         async with self.database.sessions.begin() as session:
             source = await ExtensionDao.source(session, identifier)
             if source is None:
@@ -252,6 +279,7 @@ class ExtensionService:
     async def connect(self, account: Account, body: McpConnectInput) -> dict[str, object]:
         """重新发现核对界面确认的结果，消除发现与保存间的Schema变化。"""
         account.require("extensions.manage")
+        self._require_external(body.id)
         token = await self._token(body.id if body.revision else None, body.endpoint, body.token)
         discovery = await self.discover(
             account, McpDiscoveryInput(endpoint=body.endpoint, token=token)
@@ -282,6 +310,7 @@ class ExtensionService:
     async def _stored(
         self, identifier: str, version: str = ""
     ) -> tuple[ExtensionSourceRow, ExtensionVersionRow]:
+        self._require_external(identifier)
         async with self.database.sessions.begin() as session:
             source = await ExtensionDao.source(session, identifier)
             installed = (
@@ -333,20 +362,20 @@ class ExtensionService:
 
     async def bind(self, account: Account, reference: dict[str, object]) -> dict[str, object]:
         """解析不可变工具实现，不返回安装路径和来源凭据。"""
+        identifier = str(reference.get("sourceId", ""))
         if "agents.manage" not in account.permissions:
             account.require("sessions.run")
         else:
             account.require("agents.manage")
-        if manifest := self.builtins.get(str(reference.get("sourceId"))):
+        manifest = self.builtins.get(identifier)
+        if manifest:
             if reference.get("version") != manifest["version"]:
                 raise DomainError(
                     409, "内置工具版本已更新，请更新助手工具后重试", "tool_implementation_changed"
                 )
             checksum = digest(manifest["tools"])
         else:
-            source, installed = await self._stored(
-                str(reference.get("sourceId", "")), str(reference.get("version", ""))
-            )
+            source, installed = await self._stored(identifier, str(reference.get("version", "")))
             if not source.enabled:
                 raise DomainError(403, "扩展来源已停用")
             if source.status != "ready":
@@ -427,6 +456,7 @@ class ExtensionService:
     ) -> dict[str, object]:
         """切换版本及停用具备乐观锁；故障来源不能直接启用。"""
         account.require("extensions.manage")
+        self._require_external(identifier)
         async with self.database.sessions.begin() as session:
             await lock_transaction(session, "extension:" + identifier)
             source = await ExtensionDao.source(session, identifier)

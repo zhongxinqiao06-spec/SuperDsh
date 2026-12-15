@@ -10,7 +10,11 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.infrastructure.errors import DomainError
 from app.modules.identity.entity.bo.models import Account
-from app.modules.resources.entity.bo.product_scope import resource_product, writing_product
+from app.modules.resources.entity.bo.product_scope import (
+    resource_product,
+    scope_resources,
+    writing_product,
+)
 from app.modules.resources.entity.bo.resources import Binding, Resource
 from app.modules.resources.service.configuration import merge_settings, redact_settings
 from app.modules.resources.service.ports import (
@@ -20,6 +24,7 @@ from app.modules.resources.service.ports import (
     ResourceTransaction,
     SchemaValidator,
 )
+from app.modules.resources.service.product_presets import ProductPresets
 
 
 def public_resource(resource: Resource) -> dict[str, object]:
@@ -53,6 +58,7 @@ class ResourceService:
         self.default_package = default_package
         # 仅从产品专属入口使用的预置助手仍可冻结绑定，不能进入通用选择列表。
         self.dedicated_agents: tuple[str, ...] = ()
+        self.presets = ProductPresets()
         self.schemas = schemas or {}
         self.implementations = implementations
         self.asset_validator: (
@@ -75,6 +81,21 @@ class ResourceService:
             account, permissions=(*account.permissions, "agents.manage"), reset_required=False
         )
         await self._import_package(bootstrap, package)
+
+    async def initialize_office_chat(
+        self, account: Account, package: dict[str, object]
+    ) -> dict[str, str]:
+        """仅由办公创作服务传入内置声明。普通账号无权指定资源内容或跨产品安装。"""
+        account.require("products.office")
+        account.require("sessions.run")
+        bootstrap = replace(account, permissions=(*account.permissions, "agents.manage"))
+        return await self._import_package(bootstrap, package)
+
+    async def initialize_management(self, account: Account) -> None:
+        """启动和新管理员首次访问共用幂等装配。按产品授权校验声明，不创建会话或请求模型。"""
+        scoped = scope_resources(account, "entertainment")
+        for package in self.presets.packages_for(scoped):
+            await self.initialize_product(scoped, package)
 
     async def initialize_product(
         self, account: Account, package: dict[str, object]
@@ -433,14 +454,17 @@ class ResourceService:
     ) -> dict[str, object]:
         """返回真实持久资源，不生成默认示例伪造列表。"""
         self.require(account, kind)
+        availability = await self.presets.availability(account, kind)
         async with self.repository.transaction() as tx:
+            rows = [public_resource(item) for item in await self._rows(tx, account, kind)]
+            await self.presets.describe(tx, account, rows, kind, availability)
             items = [
-                resource
-                for resource in await self._rows(tx, account, kind)
-                if search.lower() in (resource.name + " " + resource.description).lower()
+                row
+                for row in rows
+                if search.lower() in f"{row['name']} {row['description']}".lower()
             ]
             return {
-                "items": [public_resource(item) for item in items[(page - 1) * size : page * size]],
+                "items": items[(page - 1) * size : page * size],
                 "total": len(items),
                 "page": page,
                 "pageSize": size,
@@ -455,8 +479,11 @@ class ResourceService:
     async def catalog(self, account: Account, kind: str) -> List[dict[str, object]]:
         """配置选择器读取本人资源全集，分页展示仍使用 list。"""
         self.require(account, kind)
+        availability = await self.presets.availability(account, kind)
         async with self.repository.transaction() as tx:
-            return [public_resource(resource) for resource in await self._rows(tx, account, kind)]
+            rows = [public_resource(resource) for resource in await self._rows(tx, account, kind)]
+            await self.presets.describe(tx, account, rows, kind, availability)
+            return rows
 
     async def published_agents(
         self, account: Account, product: str = "office"
@@ -469,6 +496,10 @@ class ResourceService:
                 public_resource(resource)
                 for resource in await tx.published_agents()
                 if resource.payload.get("product", "office") == product
+                and (
+                    resource.owner_id == account.user_id
+                    or not self.presets.find(resource.owner_id, resource.id)
+                )
                 and not any(
                     resource.id == str(uuid5(NAMESPACE_URL, resource.owner_id + ":" + key))
                     for key in self.dedicated_agents
@@ -476,7 +507,11 @@ class ResourceService:
             ]
 
     async def _published_resources(
-        self, tx: ResourceTransaction, account: Account, agent_id: str
+        self,
+        tx: ResourceTransaction,
+        account: Account,
+        agent_id: str,
+        preset_revision: int | None = None,
     ) -> tuple[Resource, List[dict[str, object]]]:
         """发布只授权定义中可达的资源，不能借发布者身份扩大到任意资产。"""
         agent = await tx.get(agent_id)
@@ -485,6 +520,9 @@ class ResourceService:
         account.require("products." + str(agent.payload.get("product", "office")))
         if not agent.published or not agent.enabled:
             raise DomainError(409, "agent is not published")
+        preset = self.presets.find(agent.owner_id, agent_id)
+        if preset and agent.owner_id != account.user_id:
+            raise DomainError(403, "预置智能体只能使用本人配置")
         pending: List[tuple[str, int | None]] = [(agent.id, None)]
         snapshots: dict[str, dict[str, object]] = {}
         while pending:
@@ -540,6 +578,8 @@ class ResourceService:
                     pending.append(
                         (str(implementation["sourceId"]), int(implementation["sourceVersion"]))
                     )
+        if preset:
+            return await preset.apply(tx, agent, list(snapshots.values()), preset_revision)
         return agent, list(snapshots.values())
 
     async def published_bundle(self, account: Account, agent_id: str) -> dict[str, object]:
@@ -741,10 +781,17 @@ class ResourceService:
                     self.validator.check_schema(schema)
 
     async def save(
-        self, account: Account, kind: str, body: dict[str, object], resource_id: str | None = None
+        self,
+        account: Account,
+        kind: str,
+        body: dict[str, object],
+        resource_id: str | None = None,
+        *,
+        preset_revision: int | None = None,
     ) -> dict[str, object]:
         """资源与新版本短事务提交；配置验证失败保留旧版及旧凭据。"""
         self.require(account, kind)
+        availability = await self.presets.availability(account, kind)
         async with self.repository.transaction() as tx:
             await tx.lock("configuration-graph")
             await tx.lock(resource_id or account.user_id)
@@ -800,7 +847,12 @@ class ResourceService:
                 now,
             )
             result = public_resource(resource)
+            if kind == "agent":
+                await self.presets.save(tx, account, resource, preset_revision)
             await tx.save(resource, result)
+            if kind == "agent":
+                result = dict(result)
+                await self.presets.describe(tx, account, [result], kind, availability)
             return result
 
     async def delete(self, account: Account, kind: str, resource_id: str) -> None:
@@ -810,6 +862,8 @@ class ResourceService:
             await tx.lock("configuration-graph")
             await tx.lock(resource_id)
             resource = await self._owned(tx, account, resource_id, kind, write=True)
+            if kind == "agent" and self.presets.find(resource.owner_id, resource.id):
+                raise DomainError(409, "内置智能体不可删除，可在管理页取消发布")
             for related_kind in ("agent", "skill"):
                 for related in await tx.all(related_kind, None):
                     if related.id == resource_id:
@@ -847,13 +901,21 @@ class ResourceService:
             return {"items": items, "total": len(items), "currentVersion": resource.version}
 
     async def bind(
-        self, account: Account, session_id: str, agent_id: str, version: int = 1
+        self,
+        account: Account,
+        session_id: str,
+        agent_id: str,
+        version: int = 1,
+        *,
+        preset_revision: int | None = None,
     ) -> Binding:
         """调用方先核验真实会话归属；绑定冻结所有间接工具及实现版本。"""
         account.require("sessions.run")
         async with self.repository.transaction() as tx:
             await tx.lock(account.user_id)
-            agent, snapshots = await self._published_resources(tx, account, agent_id)
+            agent, snapshots = await self._published_resources(
+                tx, account, agent_id, preset_revision
+            )
             if self.tool_binding_resolver is not None:
                 snapshots = [
                     await self.tool_binding_resolver(

@@ -19,9 +19,7 @@ from app.modules.extensions.service.validation import manifest_definition
 from app.modules.identity.entity.bo.product_roles import CREATOR_GRANTS, OFFICE_USER_GRANTS
 from app.modules.skills.entity.vo.management import SkillInput
 from app.modules.skills.service.binding_service import engine_tool, parameters
-from app.modules.studio.service.chat_model_service import ChatModelService
-from app.modules.studio.service.chat_tool_service import load_chat_package, register_chat_tools
-from app.workers.processes import ProcessWorkers
+from app.modules.studio.service.chat_tool_service import load_chat_package
 from toolkits.studio_chat.candidate import _patch_scene
 from toolkits.studio_chat.humanmake_design import HumanDesign
 from toolkits.studio_chat.humanmake_pose import Pose, SidePose
@@ -64,7 +62,7 @@ def test_chat_package_matches_manifest_and_management_contracts() -> None:
         json.loads((RESOURCES / "extensions/builtin-studio-chat.json").read_text("utf-8"))
     )
     assert raw["id"] == "studio-chat-creation"
-    assert manifest["version"] == "1.19.0"
+    assert manifest["version"] == "1.20.0"
     instructions = {r["key"]: r.get("instructions", "") for r in raw["resources"]}
     assert "先冻结主体设计" in instructions["build-world"]
     assert "以换色代替重建" in instructions["verify-revise"]
@@ -83,7 +81,8 @@ def test_chat_package_matches_manifest_and_management_contracts() -> None:
     descriptors = manifest["tools"]
     assert isinstance(descriptors, list)
     tools = {row["id"]: row for row in descriptors}
-    assert len(tools) == 11
+    assert len(tools) == 12
+    assert tools["studio_chat_program"]["mode"] == "draft"
     assert tools["studio_chat_humanmake"]["mode"] == "draft"
     assert (
         tools["studio_chat_humanmake"]["permissions"] == tools["studio_chat_scene"]["permissions"]
@@ -96,7 +95,7 @@ def test_chat_package_matches_manifest_and_management_contracts() -> None:
 
     rows = load_chat_package()["resources"]
     assert isinstance(rows, list)
-    assert len(rows) == len({row["key"] for row in rows}) == 21
+    assert len(rows) == len({row["key"] for row in rows}) == 22
     assert {row["key"] for row in rows if row["kind"] == "tool"} == set(tools)
     assert {row["key"] for row in rows if row["kind"] == "skill"} == ACTIVE_SKILLS
     for row in rows:
@@ -543,15 +542,11 @@ async def test_chat_binding_is_opt_in_and_delivery_is_staged(
         )
     assert denied.value.status == 403
 
+    # 单独验证未裁剪的完整资源包和交付顺序，产品入口策略由 test_chat_creation 覆盖。
     authorize = AsyncMock()
-    register_chat_tools(
-        services.extensions,
-        execution.binding,
-        services.evidence,
-        ProcessWorkers(services.evidence.object_root / "test-workers"),
-        authorize,
-        AsyncMock(spec=ChatModelService),
-    )
+    monkeypatch.setattr(services.studio_chat.tools, "authorize_session", authorize)
+    monkeypatch.setattr(services.conversations, "operation_policy", None)
+    monkeypatch.setattr(execution.binding, "preset_filter", None)
     ids = await resources.initialize_product(account, package)
     assert ids == await resources.initialize_product(account, package)
     assert set(ids.values()).isdisjoint(director.values())

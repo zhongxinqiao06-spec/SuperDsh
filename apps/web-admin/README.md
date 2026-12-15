@@ -19,19 +19,11 @@
 
 ## 对话创作的本机配置
 
-星桥娱乐的对话创作入口默认关闭。需要开通时，在后端实际 `WEB_ADMIN_DATA_DIR` 下放置 `config/studio-chat.json`。使用已核实的平台聊天配置和连接的公开标识、当前修订。下面是字段示例，不能用于登录或直接调用供应商。
+后端启动时为具备权限的娱乐管理员准备「分镜导演」和「对话创作」。两项都在「星桥娱乐 → 能力管理 → 智能体」维护。普通创作者从对应入口使用，新会话采用管理员最新发布的版本。修改内置技能正文或工具说明后需回到对应智能体保存并下发。已冻结的会话和已交付的作品保留原版本。
 
-```json
-{
-  "connectionId": "example-platform-connection",
-  "connectionRevision": 1,
-  "configurationId": "example-flash-configuration",
-  "configurationRevision": 1,
-  "modelId": "example-flash"
-}
-```
+娱乐和办公分别从数据库读取本产品的对话默认模型。产品未设置覆盖项时，使用平台的对话默认值。管理员在「默认模型」选择已授权的 DeepSeek Flash，保存后新会话立即采用当前选择，无需重启。覆盖项失效时暂停新建，避免静默切换供应商。未配置可用模型时仍可维护和发布预置。
 
-文件不接受密钥。启动后通过 `GET /api/studio/chat/capabilities` 查看当前账号资格。只在首次创建专属线程时初始化本人资源。模型和连接修订变化后需要重新核对配置并重启，既有线程不会自动改用新的模型。撤除配置再重启即可关闭新增入口，历史数据保留。
+通过 `GET /api/studio/chat/capabilities` 和 `GET /api/office/chat/capabilities` 查看本人当前资格。新建时分别验证产品权限、角色、连接及模型修订。只改默认选择时，旧会话仍使用已绑定且有效的模型。原配置或连接换版、停用或撤权时，历史作品仍可查看，继续调用模型需按提示重建或恢复权限。启动和资格查询均不请求供应商生成内容。
 
 P1 在娱乐首页为有创作和文件权限且模型配置有效的账号显示第四个入口「对话创作」。从文字或一张参考图开始，选中候选即可用对话局部修改。未保存的草稿从「最近对话」恢复。检查成图后点「保存到我的作品」并确认，系统登记 PNG 和可编辑 JSON 源稿，自动定位到「我的作品」。再次打开同一作品可继续对话或下载历史版本。接口和验证边界见[娱乐需求与设计](../../docs/plans/星桥娱乐/需求与设计.md)。
 
@@ -118,7 +110,7 @@ Office 文档生成与预览需要 LibreOffice 和文档所用字体。Windows �
 
 模型与连接配置保存在新管理端数据库，凭据加密保存，重启后保留。新建 DSH 会话未手动选模型时，按当前账号可访问的个人默认／平台默认选择；手动选择优先，已有会话保持其选择。授权目录给出的默认模型在 DSH 目录中不可用或尚未同步时明确报错，不自动换供应商。模型页面的“只读检测”只查询供应商模型目录，不发起收费生成；目录返回 404/405 时显示“无法确认”，不能据此判定密钥无效或模型可用，实际对话需要单独验证。
 
-长工具流程需按供应商实际能力填写聊天配置的 `parameters.contextWindow`；它表示上下文容量，`parameters.maxTokens` 表示单次输出上限，两者不可混用。容量应来自供应商模型目录或官方文档，避免 DSH 用不准确的目录容量判断长会话。配置写入 `backend/config/model-defaults.json` 后重启后端和对应服务端 Agent 生效；不按模型名称在业务代码中硬编码容量。
+长工具流程需按供应商实际能力填写聊天配置的 `parameters.contextWindow`；它表示上下文容量，`parameters.maxTokens` 表示单次输出上限，两者不可混用。容量应来自供应商模型目录或官方文档，避免 DSH 用不准确的目录容量判断长会话。后台保存后，新会话在选择模型时读取最新参数。仅修改启动文件时，启动同步规则见下文。
 
 若本机代理使用 Fake-IP DNS（例如把供应商域名解析到 `198.18.*`），或需要连接明确允许的内网模型，可在持久 `settings.json` 配置 `providerAllowedOrigins` 数组，只填写确切来源，例如 `https://api.deepseek.com`、`https://ark.cn-beijing.volces.com`，不带 API 路径、末尾斜杠、凭据或通配符。执行 `yarn web-admin:init` 重新导出配置，再重启后端生效；普通公网环境无需配置。也可显式设置逗号分隔的 `WEB_ADMIN_PROVIDER_ALLOWED_ORIGINS` 环境变量。其他目标仍须通过原有地址校验；该配置不会更改 DNS、代理或模型密钥。
 
@@ -142,7 +134,7 @@ Office 文档生成与预览需要 LibreOffice 和文档所用字体。Windows �
 | `configurations` | 稳定 `id`、`connectionId`、`name`、`capability`、`modelId`、`enabled`，以及 `parameters`、`roleIds`；连接必须在同一文件声明。    |
 | `defaults`       | 能力到配置 ID 的映射，例如 `{"chat":"你的聊天配置ID"}`；这里引用配置 ID，不是供应商模型名称。                                    |
 
-文件中声明的记录以文件为准，页面修改同一记录后会在下次启动重新应用文件值；未声明的个人模型和其他平台记录不受影响。修改后重启后端生效，重复启动不新增记录或无意义修订。已有连接被引用后不能直接换地址/协议，已有模型配置不能改变连接/能力；换连接时使用新的稳定 ID。
+启动同步只更新仍由文件维护的连接、模型配置和默认项。后台保存过的连接、模型配置以及平台对话默认值由数据库管理，平台对话默认值即便主动清空也会保留。升级时已有的对话默认记录沿用库内选择。产品覆盖项始终单独保存。其他能力的启动默认项仍按原规则同步。已有连接被引用后不能直接换地址/协议，已有模型配置不能改变连接/能力；换连接时使用新的稳定 ID。
 
 供应商连接由聊天和多模态配置共享，可通过模型工具栏的“供应商连接”查看；`capability: "chat"` 的配置显示在“聊天模型”，视觉理解、图片生成等配置显示在“多模态模型”。只有聊天配置时，多模态列表为空不表示连接或密钥未保存；需按实际模型及接入点支持的能力新增配置，不能仅凭供应商名称自动开通能力。
 
@@ -319,6 +311,14 @@ node apps/web-admin/tests/tooling/office-delivery.ts
 `parity` 实际运行比较器反例、旧新处理器和 Office 语义差分，以及两套独立 HTTP/WS 服务上的选定业务场景，同时输出入口映射、Schema 投影与覆盖索引。套件失败、跳过、缺少本轮证据或清理失败返回非零；退出零只表示列出的自动范围通过，报告中的 `fullParity` 不因此变为 true。`web-admin:parity --report-only` 仅生成结构报告，不启动服务，也不代替行为验证。
 
 报告位于 `.superdsh-work/web-admin-validation/parity-*`，保留脱敏请求和观察值，不保留测试库或有效凭据。Docker 生命周期使用 `tests/tooling/deployment.ts` 对显式指定的新镜像另行验证，结果保存在 `deployment-*/results.json`。原生 Office、Android 真机等环境验收单独记入计划三。旧源码基线包含采集时已有的未提交修改；用户后续调整旧包时需显式复核基准，不自动覆盖或回滚。
+
+## 对话创作的离线程序
+
+在 backend 按锁文件同步 Python 依赖，安装系统 Chromium 或 Chrome。Playwright 使用临时资料目录和软件 WebGL，不下载浏览器、不读取个人配置。Linux 需要允许非 root Chromium 沙箱，缺少浏览器或沙箱时无法通过试玩，禁止以关闭沙箱补救。镜像安装 chromium 和 chromium-sandbox，部署前需在目标宿主验证内核策略。三维运行库及许可证位于 `backend/toolkits/studio_chat/assets`。
+
+新账户随创作包初始化。已经绑定旧包的本人需登录后明确调用 `POST /api/studio/chat/tools/refresh` 并新建会话。接口不接收工具或账户参数，重复操作返回零项更新。旧会话保留原快照，禁止静默换绑或启用已关闭工具。
+
+从 backend 使用 `python -m pytest -c pyproject.toml ../tests/backend/test_chat_program.py ../tests/backend/test_chat_program_probe.py ../tests/backend/test_chat_program_pack.py`。浏览器用例被跳过时不能将其记为实测通过。完整流程见[星桥娱乐需求](../../docs/plans/星桥娱乐/需求与设计.md)。
 
 ## 参考与归属
 

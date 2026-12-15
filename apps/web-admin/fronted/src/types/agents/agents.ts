@@ -52,12 +52,22 @@ type OptionalAgentListField =
   | 'skillIds'
   | 'toolIds'
 
+/** 服务端标明预置的业务入口和下发权限，平台修订与当前账号的资源版本分别校验。 */
+export interface AgentPreset {
+  kind: 'director' | 'creator'
+  scope: 'platform' | 'personal'
+  revision: number
+  active: boolean
+  runtimeAvailable?: boolean
+}
+
 /** 持久资源和预置示例可省略空列表；编辑时由 agentDraft 补齐，写入契约仍要求完整数组。 */
 export interface AgentDefinition
   extends
     Omit<AgentDraft, OptionalAgentListField>,
     Partial<Pick<AgentDraft, OptionalAgentListField>> {
   id: string
+  preset?: AgentPreset
   version: number
   createdAt: string
   updatedAt: string

@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 
 from app.infrastructure.errors import DomainError
 from app.integrations.dsh.protocol import fields
@@ -22,6 +22,7 @@ class ModelProxyService:
         self, models: ModelService, identity: IdentityService, devices: DeviceService
     ) -> None:
         self.models, self.identity, self.devices = models, identity, devices
+        self.request_policy: Callable[[str, str, str, dict[str, object]], None] | None = None
 
     async def catalog(self, owner: str, product: Product | None = None) -> Fields:
         """固定引擎的回环能力只获取脱敏目录。"""
@@ -48,9 +49,13 @@ class ModelProxyService:
             or parts[2] != "providers"
         ):
             raise DomainError(403, "模型目录作用域已失效")
-        async for chunk in self.forward(
-            account, parts[3], parts[4], "/".join(parts[5:]), dict(body)
-        ):
+        # 仅原生 DSH 的受信入口可应用产品请求策略。浏览器和 Connector 直连 forward，
+        # 不允许客户端通过复用同名工具触发策略或改变其他产品的默认参数。
+        operation = "/".join(parts[5:])
+        payload: dict[str, object] = dict(body)
+        if self.request_policy and operation == "chat/completions":
+            self.request_policy(owner, parts[3], parts[4], payload)
+        async for chunk in self.forward(account, parts[3], parts[4], operation, payload):
             yield chunk
 
     async def forward(

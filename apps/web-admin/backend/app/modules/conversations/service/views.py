@@ -98,6 +98,12 @@ def session_view(row: SessionRow, online: bool = False) -> dict[str, object]:
         "runtimeTypeDisplayName": row.source.get("runtimeTypeDisplayName"),
         "externalSessionId": row.external_session_id,
         "agentDefinition": row.agent_binding.get("definition") if row.agent_binding else None,
+        **(
+            {"officeCreation": True}
+            if row.source.get("product") == "office"
+            and str(row.source.get("purpose", "")).startswith("starbridge-office-chat:")
+            else {}
+        ),
         "title": row.title,
         "cwd": row.cwd or None,
         "status": row.status,

@@ -196,6 +196,20 @@ function state(existing = false) {
 }
 
 describe('工作台运行选择交互', () => {
+  it('已绑定的办公创作只回显快照中的模型，缺省时不使用当前目录默认', () => {
+    const value = state(true)
+    value.models.value = {
+      models: [{ id: 'new-default', enabled: true, default: true }],
+    }
+    expect(value.controls.sessionModel.value).toBeUndefined()
+    value.snapshot.value!.state.metadata = {
+      modelSelection: { model: 'bound-model' },
+    }
+    expect(value.controls.sessionModel.value).toBe('bound-model')
+    value.snapshot.value!.state.metadata = {}
+    expect(value.controls.sessionModel.value).toBeUndefined()
+    value.scope.stop()
+  })
   it('未到达的快照字段不清空选择，明确状态仍覆盖草稿', async () => {
     const value = state(true)
     value.snapshot.value!.state = {}

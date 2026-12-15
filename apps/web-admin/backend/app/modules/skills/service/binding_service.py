@@ -83,7 +83,16 @@ class AgentBindingService:
                 if not isinstance(identifier, str):
                     raise DomainError(409, "agent definition is unavailable")
                 version = self.conversations.binding_version(current)
-                binding = await self.resources.bind(account, session_id, identifier, version)
+                # 新建与首发可能跨越一次发布。只采信会话持久化的定义，不允许消息指定修订。
+                if self.resources.presets.find(account.user_id, identifier):
+                    revision = definition.get("presetRevision", 0)
+                    if type(revision) is not int or revision < 0:
+                        raise DomainError(409, "会话预置发布版本无效")
+                    binding = await self.resources.bind(
+                        account, session_id, identifier, version, preset_revision=revision
+                    )
+                else:
+                    binding = await self.resources.bind(account, session_id, identifier, version)
                 await self.conversations.attach_binding(
                     account, session_id, {"bindingId": binding.id}, version
                 )

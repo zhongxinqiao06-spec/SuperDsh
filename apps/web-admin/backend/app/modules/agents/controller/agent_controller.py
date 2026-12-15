@@ -86,8 +86,7 @@ async def initialize(
 ) -> dict[str, object]:
     """按配置导入默认组合，重复点击不覆盖用户编辑。"""
     if resource_product(account) == "entertainment" and not (body and body.copyLatest):
-        services = request.app.state.services
-        await services.resources.initialize_product(account, services.studio_agent.package)
+        await service(request).resources.initialize_management(account)
     return await service(request).initialize(account, bool(body and body.copyLatest))
 
 

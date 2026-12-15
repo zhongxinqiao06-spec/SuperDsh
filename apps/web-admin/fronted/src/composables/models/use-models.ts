@@ -5,6 +5,7 @@ import { passwordProof } from '@/api/auth/auth-api'
 import { accessApi } from '@/api/access/access-api'
 import { useResource } from '@/composables/use-resource'
 import { useMutation } from '@/composables/use-mutation'
+import { useCreationSettings } from '@/composables/products/use-creation-settings'
 import { useAuthStore } from '@/store/modules/auth-store'
 import {
   providerModelError,
@@ -33,6 +34,7 @@ import type {
 export function useModels() {
   const route = useRoute(),
     auth = useAuthStore()
+  const notify = useCreationSettings()
   let mounted = true
   onScopeDispose(() => {
     mounted = false
@@ -379,6 +381,7 @@ export function useModels() {
     ) {
       editingConnection.value = null
       connection.apiKey = ''
+      notify('platform')
       await reload()
     }
   }
@@ -408,6 +411,7 @@ export function useModels() {
       route.meta.moduleId === scope
     ) {
       editingConfiguration.value = null
+      if (configuration.capability === 'chat') notify('platform')
       await reload()
     }
   }
@@ -468,8 +472,10 @@ export function useModels() {
           prior?.revision ?? 0,
         ),
       )
-    )
+    ) {
+      if (value.capability === 'chat') notify('platform')
       await reload()
+    }
   }
   return {
     providerPreset,

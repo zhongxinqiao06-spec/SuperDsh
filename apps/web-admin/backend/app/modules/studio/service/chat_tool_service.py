@@ -4,7 +4,6 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid5
@@ -22,6 +21,7 @@ from app.modules.skills.service.evidence import EvidenceService
 from app.modules.skills.service.runs import stable_hash
 from app.modules.skills.service.tool_execution_service import DraftInputRejected
 from app.modules.studio.service.chat_model_service import ChatModelService
+from app.modules.studio.service.chat_preset import ChatPreset, entry_defaults
 from app.workers.processes import ProcessWorkers
 from toolkits.studio_chat.media_decode import MAX_BYTES
 from toolkits.studio_chat.worker import perform
@@ -31,20 +31,22 @@ _RESOURCES = Path(__file__).resolve().parents[4] / "resources"
 CHAT_AGENT_KEY = "studio-chat-creation:creator"
 # 只有同一请求内的交付服务可调用正式动作。模型参数和普通消息不能构造此授权。
 delivery_scope: ContextVar[tuple[str, str, str] | None] = ContextVar("delivery_scope", default=None)
-AuthorizeSession = Callable[[Account, str, str], Awaitable[None]]
+AuthorizeSession = Callable[[Account, str, str], Awaitable[str]]
 
 
 def _manifest() -> dict[str, object]:
     return json.loads((_RESOURCES / "extensions/builtin-studio-chat.json").read_text("utf-8"))
 
 
-def load_chat_package() -> dict[str, object]:
-    """按清单注入不可变工具版本。仅返回定义，不导入用户资源或更改默认选择。"""
+def load_chat_package(*, for_creation: bool = False) -> dict[str, object]:
+    """完整能力包保留原有定义。对话入口首次安装时使用可在后台维护的精简正文。"""
     manifest = _manifest()
     package = json.loads((_RESOURCES / "studio-chat-package.json").read_text("utf-8"))
     for item in package["resources"]:
         if item["kind"] == "tool":
             item["implementation"]["version"] = manifest["version"]
+        elif for_creation:
+            item.update(entry_defaults(item["key"]))
     return package
 
 
@@ -57,6 +59,10 @@ def _check_binding(
 ) -> None:
     """仅接受本账号产品包的确定性资源组合，禁止其他助手仅靠同名工具复用。"""
     snapshots = binding.snapshots
+    # 旧会话没有编程工具，不给冻结快照补权限。只接受完整的旧清单或新清单。
+    program_key = "studio-chat-creation:studio_chat_program"
+    if len(snapshots) + 1 == len(allowed) and program_key in allowed:
+        allowed = {key: value for key, value in allowed.items() if key != program_key}
     if binding.owner_id != account.user_id or len(snapshots) != len(allowed):
         raise DomainError(403, "对话创作绑定不匹配")
     expected = {
@@ -120,6 +126,7 @@ class ChatToolService:
         items = package["resources"]
         if not isinstance(items, list):
             raise RuntimeError("对话创作资源包无效")
+        self._preset = ChatPreset(str(package["id"]), items)
         self.allowed = {
             str(package["id"]) + ":" + item["key"]: (
                 item["kind"],
@@ -138,72 +145,23 @@ class ChatToolService:
             for item in binding.snapshots
         ):
             return binding
-        await self.authorize_session(account, binding.session_id, binding.id)
+        purpose = await self.authorize_session(account, binding.session_id, binding.id)
         _check_binding(account, binding, self.allowed)
         if self.allowed_operations is None:
             return binding
-        tools = {
-            str(item["id"])
-            for item in binding.snapshots
-            if item["kind"] == "tool"
-            and object_value(item["implementation"]).get("toolId") in self.allowed_operations
-        }
-        # 安装名含每次绑定专属的摘要，不能让模型跨会话猜测或缩写。
+        preset = self._preset.project(binding, self.allowed_operations)
+        # 仅用本次真实投放的工具标记创作请求。旧会话没有 program 时仍以 draft 识别。
+        # 工具名称映射由绑定安装器统一写入预设，避免在主指令里重复或使用旧映射。
         names = {
             str(item["logicalId"]): engine_tool(binding.id, str(item["id"]))
-            for item in binding.snapshots
-            if item["id"] in tools
+            for item in preset.snapshots
+            if item["kind"] == "tool"
         }
-        visible: list[dict[str, object]] = []
-        for item in binding.snapshots:
-            if item["kind"] == "agent":
-                visible.append(
-                    {
-                        **item,
-                        "instructions": str(item.get("instructions", ""))
-                        + "\n当前可读图、绘图、建模、渲染视频和制作交互漫游。仅使用实际列出的工具。"
-                        "为每个方案生成独立候选并复核，平面修改用 repair，三维修改用 scene patch，"
-                        "保留原有构图。用户可点击界面的「保存到我的作品」确认成品和源稿。"
-                        "复杂三维优先整体设计。使用 studio_chat_draft 与 studio_chat_scene 实际构建。"
-                        "不要做小图字段探测。scene(action=build,draftRef,spec) 的 spec 写 width,height 与 draft 一致，"
-                        "background,horizon 均为 #RRGGBB，ambient 0~1，camera{eye,target,fov}，light{direction,color,intensity,shadows}。"
-                        "materials 数组元素{id,color,metallic?,roughness?,opacity?,emission?}，自发光范围0~3。"
-                        "meshes 数组元素{id,type,...}。box 仅 id,type。sphere/cylinder/cone 仅可加 segments(8~64)，"
-                        "都是单位尺寸，圆柱沿Y，直径和高均为1。torus 是XZ环，中心线半径0.5，可加 tube(0.05~0.45) 和 segments。"
-                        "lathe 用 profile:[[半径,高度],...]；loft 用 sections:[[x,y,z,半径一,半径二],...]、axis、roundStart、roundEnd；"
-                        "tube 用 path:[[x,y,z],...]、radius，tube/loft 可加 steps(1~12)、segments(6~48)。"
-                        "objects 数组元素{id,mesh,material,position,scale,rotation}，后三项是三维向量，旋转用度。"
-                        "arrays 可选，同物件再加 count,step，可加 rows,rowStep。最多48网格、512实例，展开总面数≤40000，"
-                        "重复小件降低 segments、steps，优先用少量连续体。"
-                        "effects 可选字段 bloom(数值),hologram(材质ID数组),water{level,color,wave,reflectivity},fog{color,density,height,falloff},"
-                        "pointLights:[{position,color,radius,intensity}],particles:[{kind:mist或halo或ribbon,center,size:[宽,高,深],count,color,velocity,radius:单粒半径}]。"
-                        "motions 是数组，每项有 objects(实例ID数组),period(秒)，可加 offset,travel。type=rigid 另用 pivot,axis,angle；"
-                        "type=wave 另用 start,end,direction,angle,cycles。"
-                        "主角用连续截面造型，环境用 arrays、表面纹理、光雾粒子、远近遮挡和反射体现层次。"
-                        "多输出时分步执行：先确定主场景，复核取景；在同一主稿上用 studio_chat_video 进行真实运镜与运动，"
-                        "再用 scene patch 只换 camera 派生不同角度，用 studio_chat_interaction 传同工程 views 和成功的 movieRef。"
-                        "video 仅传 ref,sha256,timeline{width,height,fps,frames,tracks,useMotions}，宽高等于源稿，"
-                        "tracks:[{target:camera,property:eye,keys:[[0,x,y,z],[末帧,x,y,z]]}]，末帧=frames-1，useMotions 仅在有 motions 时为 true。"
-                        "scene(action=patch,ref,sha256,changes:[{target:camera,set:{eye,target}}])。"
-                        "interaction(action=interaction,title,views:[{name,ref},...],movieRef)。"
-                        "CPU 短片建议横版 640×360 或 720×404，首拍 36~48 帧，12~18fps，samples=1。"
-                        "若画面复杂导致超时，优先减少帧数，仍须保留真实运动。每次工具参数精简在3500 tokens内。"
-                        "需要参考图必须先按 attachmentId 读取，在读图证据与用户描述的范围内设计。不要复用其他任务。"
-                        "新建稿件时按用途指定安全区域，visibleIds 只列需要保护的主体和文字，"
-                        "满版背景和延伸到边缘的装饰不列入安全边距检查。校验不通过时按 findings 修订并复核，"
-                        "不得取消用户要求或谎称合格。"
-                        "调用时精确复制对应的完整工具名，禁止自行缩写或猜测。"
-                        + json.dumps(names, ensure_ascii=False)
-                        + "不代替用户确认，回答简短说明可见的变化，不显示引用、摘要或内部字段。",
-                    }
-                )
-            elif item["kind"] == "skill":
-                required = item.get("requiredToolIds", [])
-                if isinstance(required, list) and all(key in tools for key in required):
-                    visible.append(item)
-            elif item["id"] in tools:
-                visible.append(item)
-        return replace(binding, snapshots=visible)
+        marker = names.get("studio_chat_program") or names.get("studio_chat_draft")
+        if marker:
+            target = await self.models.check_configuration(account, purpose=purpose)
+            self.models.register_program(account.user_id, marker, target)
+        return preset
 
     async def _scope(
         self,
@@ -212,11 +170,11 @@ class ChatToolService:
         binding_id: str,
         tool: str | None = None,
         resource_id: str | None = None,
-    ) -> tuple[Binding, Path, str]:
+    ) -> tuple[Binding, Path, str, str]:
         account.require("products.entertainment")
         account.require("studio.projects.read")
         account.require("files.read")
-        await self.authorize_session(account, session_id, binding_id)
+        purpose = await self.authorize_session(account, session_id, binding_id)
         binding = await self.bindings.frozen(account, session_id)
         if binding.id != binding_id or binding.session_id != session_id:
             raise DomainError(409, "创作会话已换绑，请重新核对")
@@ -224,16 +182,16 @@ class ChatToolService:
         root = self.evidence.object_root / account.user_id
         if root.resolve() != root or root.parent != self.evidence.object_root:
             raise DomainError(403, "用户文件目录无效")
-        return binding, root, stable_hash([account.user_id, session_id, binding_id])
+        return binding, root, stable_hash([account.user_id, session_id, binding_id]), purpose
 
     async def workspace(self, account: Account, session_id: str, binding_id: str) -> Workspace:
         """仅向受管的本地制作流程返回当前冻结绑定所属工作区。"""
-        _, root, scope = await self._scope(account, session_id, binding_id)
+        _, root, scope, _ = await self._scope(account, session_id, binding_id)
         return Workspace(root, scope)
 
     async def preview(self, account: Account, session_id: str, binding_id: str, ref: str) -> bytes:
         """供产品服务读取当前会话的候选、对照稿与裁片。预览不产生正式文件记录。"""
-        _, root, scope = await self._scope(account, session_id, binding_id)
+        _, root, scope, _ = await self._scope(account, session_id, binding_id)
         data = await asyncio.to_thread(Workspace(root, scope).preview, ref)
         await self.authorize_session(account, session_id, binding_id)
         return data
@@ -244,7 +202,7 @@ class ChatToolService:
         """读取前后复核当前会话的实际绑定。"""
         from app.modules.studio.service.chat_media import candidate_media
 
-        _, root, scope = await self._scope(account, session_id, binding_id)
+        _, root, scope, _ = await self._scope(account, session_id, binding_id)
         data = await asyncio.to_thread(candidate_media, Workspace(root, scope), candidate, role)
         await self.authorize_session(account, session_id, binding_id)
         return data
@@ -309,12 +267,12 @@ class ChatToolService:
         account.require("sessions.run")
         if publish:
             account.require("files.write")
-        binding, root, scope = await self._scope(
+        binding, root, scope, purpose = await self._scope(
             account, session_id, binding_id, tool, str(context.get("toolResourceId"))
         )
         if publish:
             await self._require_review(account, binding, arguments, context)
-        selection = await self.models.require_current(account, session_id)
+        selection = await self.models.require_current(account, session_id, purpose=purpose)
         files = self.evidence.files
         if files is None:
             raise DomainError(503, "尚未装配创作文件服务")
@@ -362,6 +320,7 @@ class ChatToolService:
                     if tool
                     in {
                         "studio_chat_video",
+                        "studio_chat_program",
                         "studio_chat_interaction",
                         "studio_chat_scene",
                         "studio_chat_review",
@@ -380,6 +339,7 @@ class ChatToolService:
                         "studio_chat_repair",
                         "studio_chat_scene",
                         "studio_chat_video",
+                        "studio_chat_program",
                         "studio_chat_interaction",
                     }
                     and error.status == 422
@@ -387,8 +347,9 @@ class ChatToolService:
                 ):
                     raise DraftInputRejected(422, error.detail, error.code) from None
                 raise
-        await self.authorize_session(account, session_id, binding_id)
-        if selection != await self.models.require_current(account, session_id):
+        if purpose != await self.authorize_session(account, session_id, binding_id):
+            raise DomainError(409, "制作期间会话用途发生变化")
+        if selection != await self.models.require_current(account, session_id, purpose=purpose):
             raise DomainError(409, "制作期间会话模型发生变化，请重新核对候选")
         if "structuredContent" in result:
             return result

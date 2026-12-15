@@ -107,8 +107,21 @@ commands.on('line', (line) => {
       )
   else if (message.type === 'refresh-models')
     void application
-      .then((host) => host.ctx.get('superdshManagedModels')?.refresh())
-      .catch(() => send({ type: 'models-error' }))
+      .then(async (host) => {
+        const models = host.ctx.get('superdshManagedModels')
+        if (!models) throw new Error('Managed model adapter unavailable')
+        await models.refresh()
+        // 旧调用方没有请求号。新调用方等待注册完成后才读取真实引擎目录。
+        if (typeof message.id === 'string')
+          send({ type: 'models-refreshed', id: message.id })
+      })
+      .catch(() =>
+        send(
+          typeof message.id === 'string'
+            ? { type: 'models-refreshed', id: message.id, error: true }
+            : { type: 'models-error' },
+        ),
+      )
   else if (!presets.accept(message)) tools.accept(message)
 })
 commands.once('close', () => void stop())
@@ -136,7 +149,7 @@ try {
     throw Object.assign(new Error('Required RuntimeBridge unavailable'), {
       code: 'runtime_bridge_not_ready',
     })
-  send({ type: 'host-ready' })
+  send({ type: 'host-ready', modelRefreshAck: true })
 } catch (error) {
   send({
     type: 'host-error',

@@ -7,6 +7,7 @@ const props = defineProps<{
   published: boolean
   canRun: boolean
   busy?: boolean
+  platformPreset?: boolean
 }>()
 defineEmits<{ action: [key: string] }>()
 const actions = computed<RowAction[]>(() => [
@@ -14,7 +15,9 @@ const actions = computed<RowAction[]>(() => [
   ...(props.published && props.canRun ? [{ key: 'trial', label: '试用' }] : []),
   { key: 'check', label: '发布检查' },
   { key: 'publish', label: props.published ? '取消发布' : '发布' },
-  { key: 'delete', label: '删除', danger: true },
+  ...(props.platformPreset
+    ? []
+    : [{ key: 'delete', label: '删除', danger: true }]),
 ])
 </script>
 <template>

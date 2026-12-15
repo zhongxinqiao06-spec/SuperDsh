@@ -16,21 +16,26 @@ from app.modules.identity.entity.bo.models import Account
 
 
 @pytest.mark.parametrize(
-    ("error", "released"),
+    ("error", "released", "create"),
     [
-        (RuntimeFailure("model_default_invalid", "synthetic", 409), True),
-        (RuntimeFailure("model_default_unavailable", "synthetic", 409), True),
-        (RuntimeFailure("agent_default_invalid", "synthetic", 409), True),
-        (RuntimeFailure("agent_default_unavailable", "synthetic", 409), True),
-        (RuntimeFailure("permission_default_invalid", "synthetic", 409), True),
-        (RuntimeFailure("permission_default_unavailable", "synthetic", 409), True),
-        (RuntimeFailure("session_create_outcome_unknown", "synthetic", 409), False),
-        (RuntimeFailure("runtime_not_ready", "synthetic", 409), False),
-        (TimeoutError(), False),
+        (RuntimeFailure("model_default_invalid", "synthetic", 409), True, True),
+        (RuntimeFailure("model_default_unavailable", "synthetic", 409), True, True),
+        (RuntimeFailure("model_refresh_failed", "synthetic", 503), True, True),
+        (RuntimeFailure("model_selection_unavailable", "synthetic", 409), True, True),
+        (RuntimeFailure("model_refresh_failed", "synthetic", 503), True, False),
+        (RuntimeFailure("model_selection_unavailable", "synthetic", 409), True, False),
+        (RuntimeFailure("agent_default_invalid", "synthetic", 409), True, True),
+        (RuntimeFailure("agent_default_unavailable", "synthetic", 409), True, True),
+        (RuntimeFailure("permission_default_invalid", "synthetic", 409), True, True),
+        (RuntimeFailure("permission_default_unavailable", "synthetic", 409), True, True),
+        (RuntimeFailure("session_create_outcome_unknown", "synthetic", 409), False, True),
+        (RuntimeFailure("runtime_not_ready", "synthetic", 409), False, True),
+        (TimeoutError(), False, True),
+        (TimeoutError(), False, False),
     ],
 )
 async def test_creation_only_releases_confirmed_default_rejection(
-    error: Exception, released: bool
+    error: Exception, released: bool, create: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """通过完整 message 用例验证回滚，不能因泛化异常自动重新执行。"""
     row = SessionRow(
@@ -42,7 +47,7 @@ async def test_creation_only_releases_confirmed_default_rejection(
         status="idle",
         source={},
         agent_binding=None,
-        external_session_id=None,
+        external_session_id=None if create else "existing",
         archived=False,
         takeover=True,
     )
@@ -72,13 +77,14 @@ async def test_creation_only_releases_confirmed_default_rejection(
     conversations.projection = Mock()
     conversations.projection.emit = AsyncMock()
     service = ExecutionService(conversations)
+    monkeypatch.setattr(service, "_authorize_runtime", AsyncMock())
     account = Account("synthetic-owner", "synthetic", (), ("sessions.run",), 1)
     with pytest.raises(type(error)) as caught:
         await service.message(
             account,
             row.id,
             {"clientMessageId": "synthetic-operation", "text": "synthetic-content"},
-            create=True,
+            create=create,
         )
     assert caught.value is error
     assert row.status == ("idle" if released else "starting")

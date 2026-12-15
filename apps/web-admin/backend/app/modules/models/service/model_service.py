@@ -152,6 +152,7 @@ class ModelService:
                 ):
                     selected_capability.configuration_id = None
                     selected_capability.revision += 1
+                    selected_capability.admin_managed = True
             await dao.remove(row)
         await self.record(account.user_id, "models.provider.delete", identifier)
 
@@ -204,6 +205,7 @@ class ModelService:
                     ),
                     None,
                 )
+                capability.admin_managed = True
                 capability.configuration_id, capability.revision = (
                     chosen.id if chosen else None,
                     capability.revision + 1,

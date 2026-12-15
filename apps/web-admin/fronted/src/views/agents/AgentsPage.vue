@@ -5,7 +5,7 @@ import FilterBar from '@/components/management/FilterBar.vue'
 import DataTable from '@/components/management/DataTable.vue'
 import ManagementPagination from '@/components/management/ManagementPagination.vue'
 import { useAgents } from '@/composables/agents/use-agents'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import DateTime from '@/components/base/DateTime.vue'
 import ManagementDialog from '@/components/overlay/ManagementDialog.vue'
 import AgentRowActions from '@/views/agents/components/AgentRowActions.vue'
@@ -14,12 +14,36 @@ import {
   type AgentFieldIssue,
 } from '@/utils/agents/editor-validation'
 import type { AgentDefinition, AgentDraft } from '@/types/agents/agents'
+import {
+  presetImpact,
+  presetLabel,
+  presetStatus,
+  runtimeNotice,
+} from '@/utils/agents/agent-preset'
 import ResourceStatus from '@/components/feedback/ResourceStatus.vue'
 import AgentEditor from '@/views/agents/components/AgentEditor.vue'
 /** 智能体管理页只装配声明资源和操作，不包含第二执行引擎。 */
 const vm = useAgents()
 const editor = ref<InstanceType<typeof AgentEditor>>()
 const issue = ref<AgentFieldIssue>()
+const preset = computed(() => {
+  const editing = vm.editing.value
+  if (!editing || editing === 'new' || !editing.preset) return undefined
+  // 只刷新运行状态，保留打开编辑器时的修订，不能悄悄覆盖其他管理员的发布。
+  const current = vm.resource.data.value?.items.find(
+    (item) => item.id === editing.id,
+  )
+  return {
+    ...editing.preset,
+    runtimeAvailable:
+      current?.preset?.runtimeAvailable ?? editing.preset.runtimeAvailable,
+  }
+})
+const submitText = computed(() => {
+  if (preset.value?.scope !== 'platform') return undefined
+  if (vm.draft.published) return '保存并下发'
+  return preset.value.active ? '保存并撤回' : '保存草稿'
+})
 async function save(): Promise<void> {
   issue.value = agentFieldIssue(vm.draft)
   if (issue.value) await editor.value?.focusIssue(issue.value)
@@ -76,6 +100,7 @@ function action(agent: AgentDefinition, key: string): void {
         clearable
       /><el-button native-type="submit">搜索</el-button>
       <el-button
+        v-if="vm.product === 'office'"
         :disabled="!vm.allowed.value || vm.mutation.busy.value"
         @click="vm.initialize(true)"
         >复制新版示例</el-button
@@ -96,7 +121,11 @@ function action(agent: AgentDefinition, key: string): void {
       :closable="false"
     />
     <ManagementList :page="vm.page.value" :page-size="vm.pageSize.value">
-      <DataTable label="数据列表" table-class="agents-table">
+      <DataTable
+        label="数据列表"
+        table-class="agents-table"
+        :class="{ 'preset-list': vm.product === 'entertainment' }"
+      >
         <thead>
           <tr>
             <th>名称与用途</th>
@@ -113,6 +142,10 @@ function action(agent: AgentDefinition, key: string): void {
           >
             <td class="resource-description">
               <strong>{{ agent.name }}</strong>
+              <small v-if="agent.preset">{{ presetLabel(agent.preset) }}</small>
+              <small v-if="agent.preset?.runtimeAvailable === false">{{
+                runtimeNotice(agent.preset)
+              }}</small>
               <small class="description-preview">{{
                 agent.description || '尚未填写用途说明'
               }}</small>
@@ -132,6 +165,9 @@ function action(agent: AgentDefinition, key: string): void {
                 :class="{ 'is-active': agent.published }"
                 >{{ agent.published ? '已发布' : '草稿' }}</span
               ><small>版本 {{ agent.version }}</small>
+              <small v-if="agent.preset" class="preset-status">{{
+                presetStatus(agent.preset)
+              }}</small>
             </td>
             <td class="resource-summary">
               <p>
@@ -150,6 +186,7 @@ function action(agent: AgentDefinition, key: string): void {
             <td>
               <AgentRowActions
                 :published="agent.published"
+                :platform-preset="agent.preset?.scope === 'platform'"
                 :can-run="
                   vm.product === 'office' && vm.auth.can('sessions.run')
                 "
@@ -184,6 +221,12 @@ function action(agent: AgentDefinition, key: string): void {
                 >{{ agent.published ? '已发布' : '草稿' }}</span
               >
             </header>
+            <p v-if="agent.preset">
+              {{ presetLabel(agent.preset) }} · {{ presetStatus(agent.preset) }}
+            </p>
+            <p v-if="agent.preset?.runtimeAvailable === false">
+              {{ runtimeNotice(agent.preset) }}
+            </p>
             <p>{{ agent.description || '尚未填写用途说明' }}</p>
             <div class="resource-summary">
               知识库 {{ agent.knowledgeBaseIds?.length ?? 0 }} · 技能
@@ -194,6 +237,7 @@ function action(agent: AgentDefinition, key: string): void {
               <small>版本 {{ agent.version }}</small
               ><AgentRowActions
                 :published="agent.published"
+                :platform-preset="agent.preset?.scope === 'platform'"
                 :can-run="
                   vm.product === 'office' && vm.auth.can('sessions.run')
                 "
@@ -229,6 +273,7 @@ function action(agent: AgentDefinition, key: string): void {
       :busy="vm.mutation.busy.value"
       :dirty="vm.dirty.value"
       :error="vm.mutation.error.value"
+      :submit-text="submitText"
       :submit-disabled="
         vm.catalog.loading.value ||
         Boolean(vm.catalog.error.value) ||
@@ -242,9 +287,21 @@ function action(agent: AgentDefinition, key: string): void {
         :error="vm.catalog.error.value"
         @retry="vm.catalog.reload"
       />
+      <el-alert
+        v-if="preset"
+        :type="
+          preset.scope === 'platform' && !vm.draft.published && preset.active
+            ? 'warning'
+            : 'info'
+        "
+        :title="presetLabel(preset) + ' · ' + presetStatus(preset)"
+        :description="presetImpact(preset, vm.draft.published)"
+        :closable="false"
+      />
       <AgentEditor
         v-if="vm.editing.value"
         ref="editor"
+        :preset="preset"
         :draft="vm.draft"
         :catalog="vm.catalog.data.value"
         :busy="vm.mutation.busy.value"
@@ -322,6 +379,22 @@ function action(agent: AgentDefinition, key: string): void {
 </template>
 
 <style scoped>
+.preset-status {
+  white-space: nowrap;
+}
+/* 以列表宽度切换到原有卡片，避免侧栏挤压时把最后一项操作藏在横向滚动区。 */
+.preset-list {
+  container-type: inline-size;
+}
+@container (max-width: 900px) {
+  .preset-list :deep(.table-wrap) {
+    display: none;
+  }
+  .preset-list :deep(.data-table-mobile) {
+    display: grid;
+    gap: var(--field-gap);
+  }
+}
 .checks {
   padding-left: 0;
   list-style: none;

@@ -80,6 +80,8 @@ class HarnessProcess:
         self._calls: dict[str, asyncio.Task[None]] = {}
         self._installations: dict[str, asyncio.Future[None]] = {}
         self._default_reads: dict[str, asyncio.Future[Fields]] = {}
+        self._model_refresh_ack = False
+        self._model_refreshes: dict[str, asyncio.Future[None]] = {}
         self._write_lock = asyncio.Lock()
         self._stop_lock = asyncio.Lock()
         self.diagnostics: list[str] = []
@@ -164,7 +166,17 @@ class HarnessProcess:
     async def _control(self, message: Fields) -> None:
         kind, identifier = message.get("type"), message.get("id")
         if kind == "host-ready":
+            self._model_refresh_ack = message.get("modelRefreshAck") is True
             self.ready.set()
+        elif kind == "models-refreshed" and isinstance(identifier, str):
+            refresh = self._model_refreshes.get(identifier)
+            if refresh and not refresh.done():
+                if message.get("error"):
+                    refresh.set_exception(
+                        RuntimeFailure("model_refresh_failed", "运行端模型目录刷新失败，请重试")
+                    )
+                else:
+                    refresh.set_result(None)
         elif kind == "runtime-defaults" and isinstance(identifier, str):
             pending = self._default_reads.get(identifier)
             if pending and not pending.done():
@@ -241,6 +253,27 @@ class HarnessProcess:
             self.process.stdin.write(data)
             await self.process.stdin.drain()
 
+    async def refresh_models(self) -> None:
+        """刷新当前进程的模型适配器。旧适配器只接收通知，仍由实际引擎目录核验选择。"""
+        identifier = str(uuid.uuid4())
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self._model_refreshes[identifier] = future
+        try:
+            async with asyncio.timeout(12):
+                if not self._model_refresh_ack:
+                    await self.send({"type": "refresh-models"})
+                    return
+                await self.send({"type": "refresh-models", "id": identifier})
+                await future
+        except (TimeoutError, ConnectionError) as error:
+            raise RuntimeFailure(
+                "model_refresh_failed", "运行端模型目录刷新未完成，请重试"
+            ) from error
+        finally:
+            self._model_refreshes.pop(identifier, None)
+            if not future.done():
+                future.cancel()
+
     async def runtime_defaults(self) -> Fields:
         """从同一 Host 读取公开默认配置；有界等待且取消后不接收迟到响应。"""
         if len(self._default_reads) >= 32:
@@ -290,6 +323,9 @@ class HarnessProcess:
     async def stop(self) -> None:
         """先优雅关闭，超时终止所属进程树；确认退出之后调用方才可解锁。"""
         async with self._stop_lock:
+            for refresh in self._model_refreshes.values():
+                if not refresh.done():
+                    refresh.set_exception(RuntimeFailure("runtime_disconnected", "引擎已停止"))
             process = self.process
             if process is not None and process.returncode is None:
                 with contextlib.suppress(ConnectionError, RuntimeFailure):

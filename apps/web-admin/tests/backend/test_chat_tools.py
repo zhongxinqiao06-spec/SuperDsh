@@ -19,7 +19,7 @@ from app.modules.identity.entity.bo.models import Account
 from app.modules.resources.entity.bo.resources import Binding
 from app.modules.skills.service.binding_service import object_value
 from app.modules.studio.service.chat_model_service import ChatModelService
-from app.modules.studio.service.chat_tool_service import load_chat_package, register_chat_tools
+from app.modules.studio.service.chat_tool_service import load_chat_package
 from app.workers.processes import ProcessWorkers
 from toolkits.studio_chat.document import reopen_document
 from toolkits.studio_chat.workspace import Workspace, sha
@@ -69,7 +69,9 @@ def test_simultaneous_drafts_reopen_after_restart(tmp_path: Path) -> None:
     assert len(list(reopened.directory.iterdir())) == 1
 
 
-async def test_independent_tools_end_to_end(platform: tuple[FastAPI, AsyncClient]) -> None:
+async def test_independent_tools_end_to_end(
+    platform: tuple[FastAPI, AsyncClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """经过真实冻结绑定、工作进程、平台确认和文件库验证无图创作、局部改图及重放。"""
     application, client = platform
     services = application.state.services
@@ -78,21 +80,22 @@ async def test_independent_tools_end_to_end(platform: tuple[FastAPI, AsyncClient
     workers = ProcessWorkers(services.evidence.object_root / "test-workers")
     permitted: set[tuple[str, str, str]] = set()
 
-    async def authorize(current: Account, session_id: str, binding_id: str) -> None:
+    async def authorize(current: Account, session_id: str, binding_id: str) -> str:
         if (current.user_id, session_id, binding_id) not in permitted:
             raise DomainError(403, "不属于本创作会话")
 
-    assert "starbridge.studio-chat" not in services.extensions.builtins
+        return "synthetic-purpose"
+
+    assert "starbridge.studio-chat" in services.extensions.builtins
     models = AsyncMock(spec=ChatModelService)
     models.require_current.return_value = "synthetic-selection"
-    chat = register_chat_tools(
-        services.extensions,
-        services.agent_execution.binding,
-        services.evidence,
-        workers,
-        authorize,
-        models,
-    )
+    # 复用启动时注册的实现，测试独立工具全集而非产品入口的受限子集。
+    chat = services.studio_chat.tools
+    monkeypatch.setattr(services.conversations, "operation_policy", None)
+    monkeypatch.setattr(chat, "models", models)
+    monkeypatch.setattr(chat, "authorize_session", authorize)
+    monkeypatch.setattr(chat, "workers", workers)
+    monkeypatch.setattr(chat, "allowed_operations", None)
     definitions = await services.resources.initialize_product(account, load_chat_package())
     conversations = services.conversations
     await conversations.devices.ensure_native(account.user_id)

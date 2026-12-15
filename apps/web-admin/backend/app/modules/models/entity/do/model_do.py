@@ -83,6 +83,7 @@ class ModelCapabilityDefaultRow(Base):
     """能力默认值使用独立修订，避免两个管理员互相覆盖。"""
 
     __tablename__ = "model_capability_defaults"
+    admin_managed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     capability: Mapped[str] = mapped_column(String(50), primary_key=True)
     configuration_id: Mapped[str | None] = mapped_column(ForeignKey("model_configurations.id"))
     revision: Mapped[int] = mapped_column(Integer, default=0)

@@ -115,14 +115,16 @@ class AgentService:
         account.require("agents.manage")
         if identifier and body.version is None:
             raise DomainError(422, "更新智能体必须提供当前版本")
-        definition = body.model_dump(exclude_none=True)
+        definition = body.model_dump(exclude_none=True, exclude={"presetRevision"})
         if "product" not in body.model_fields_set and (product := resource_product(account)):
             definition["product"] = product
         catalog, assets = await self._validate(account, definition)
         readiness = check_readiness(definition, catalog, assets)
         if body.published and not readiness["ready"]:
             raise DomainError(422, "；".join(cast(List[str], readiness["errors"])))
-        value = await self.resources.save(account, "agent", definition, identifier)
+        value = await self.resources.save(
+            account, "agent", definition, identifier, preset_revision=body.presetRevision
+        )
         if self.audit:
             await self.audit(
                 account.user_id,

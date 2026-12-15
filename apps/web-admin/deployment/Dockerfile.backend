@@ -81,7 +81,7 @@ ARG BUILD_HTTP_TIMEOUT=120
 ARG BUILD_HTTP_RETRIES=3
 ARG BUILD_DOWNLOAD_TIMEOUT=1800
 COPY apps/web-admin/deployment/configure-apt.sh /tmp/configure-apt.sh
-RUN sh /tmp/configure-apt.sh && timeout --kill-after=30s "${BUILD_DOWNLOAD_TIMEOUT}s" sh -ec 'apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl openssh-client procps ffmpeg fontconfig fonts-dejavu-core fonts-liberation libreoffice-writer libreoffice-calc libreoffice-impress' && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 1000 webadmin
+RUN sh /tmp/configure-apt.sh && timeout --kill-after=30s "${BUILD_DOWNLOAD_TIMEOUT}s" sh -ec 'apt-get update && apt-get install -y --no-install-recommends ca-certificates git curl openssh-client procps ffmpeg chromium chromium-sandbox fontconfig fonts-dejavu-core fonts-liberation libreoffice-writer libreoffice-calc libreoffice-impress' && rm -rf /var/lib/apt/lists/* && useradd --create-home --uid 1000 webadmin
 COPY --from=office-fonts /opt/office-fonts /usr/local/share/fonts/superdsh-cjk
 RUN fc-cache -f
 WORKDIR /app

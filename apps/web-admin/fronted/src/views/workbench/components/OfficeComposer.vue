@@ -50,7 +50,7 @@ function selectFiles(event: Event): void {
 </script>
 <template>
   <el-alert
-    v-if="binding.error.value"
+    v-if="binding.error.value && !workspace.creative.value"
     :title="binding.error.value"
     type="error"
     :closable="false"
@@ -58,6 +58,37 @@ function selectFiles(event: Event): void {
     <el-button link @click="binding.reload">重新加载绑定</el-button>
   </el-alert>
   <form class="composer" @submit.prevent="workspace.send">
+    <div
+      v-if="
+        !workspace.selected.value &&
+        (workspace.officeModel.value || workspace.creativeDraft.value)
+      "
+      class="creation-switch"
+    >
+      <el-radio-group
+        v-model="workspace.creativeDraft.value"
+        size="small"
+        aria-label="办公模式"
+        :disabled="workspace.sending.value"
+      >
+        <el-radio-button :value="false">普通对话</el-radio-button>
+        <el-radio-button :value="true">对话创作</el-radio-button>
+      </el-radio-group>
+      <span v-if="workspace.officeBlocked.value" role="status">
+        对话创作暂不可用，草稿已保留。可切换至普通对话。
+      </span>
+      <span v-else>{{
+        workspace.creative.value
+          ? '先审阅方案，确认后生成文件'
+          : '用对话创作制作 PPT、表格和文档'
+      }}</span>
+    </div>
+    <div
+      v-else-if="home && workspace.officeUnavailable.value"
+      class="creation-switch"
+    >
+      对话创作暂不可用 · {{ workspace.officeUnavailable.value }}
+    </div>
     <el-input
       v-model="workspace.draft.value.text"
       aria-label="任务草稿"
@@ -65,7 +96,15 @@ function selectFiles(event: Event): void {
       :autosize="{ minRows: 3, maxRows: 8 }"
       resize="none"
       :disabled="!canSend"
-      :placeholder="home ? '描述任务，或添加资料开始……' : '描述你的任务…'"
+      :placeholder="
+        workspace.creative.value
+          ? workspace.selected.value
+            ? '描述要调整的内容，或补充材料…'
+            : '想做什么文件？可以说明受众、用途和交付格式，或上传资料…'
+          : home
+            ? '描述任务，或添加资料开始……'
+            : '描述你的任务…'
+      "
     />
     <div class="draft-files">
       <el-tag
@@ -104,7 +143,16 @@ function selectFiles(event: Event): void {
           :disabled="!canSend || workspace.sending.value"
           @change="selectFiles"
       /></label>
-      <div class="composer-options">
+      <div
+        v-if="workspace.creative.value"
+        class="composer-options creation-summary"
+      >
+        <strong>{{
+          workspace.selected.value ? '对话创作' : 'PPT · Excel · Word'
+        }}</strong>
+        <span>{{ workspace.officeModel.value || '办公助手' }}</span>
+      </div>
+      <div v-else class="composer-options">
         <NewSessionSelectors
           v-if="!workspace.selected.value"
           v-model:device-id="workspace.draft.value.deviceId"
@@ -169,13 +217,39 @@ function selectFiles(event: Event): void {
         native-type="submit"
         :loading="workspace.sending.value"
         :disabled="
+          workspace.officeBlocked.value ||
           !canSend ||
           (!workspace.draft.value.text.trim() &&
             !workspace.draft.value.files.length)
         "
-        ><span v-if="home">开始任务</span
+        ><span v-if="home">{{
+          workspace.creative.value ? '开始创作' : '开始任务'
+        }}</span
         ><AppIcon :name="home ? 'arrow-right' : 'arrow-up'"
       /></el-button>
     </div>
   </form>
 </template>
+<style scoped>
+.creation-switch,
+.creation-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.creation-switch {
+  padding: 4px 4px 10px;
+}
+.creation-summary strong {
+  color: var(--foreground);
+}
+@media (max-width: 560px) {
+  .creation-summary span {
+    display: none;
+  }
+}
+</style>

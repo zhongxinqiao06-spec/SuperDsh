@@ -82,3 +82,35 @@ def write_provenance(
     )
     sheet.page_setup.orientation = "portrait"
     sheet.page_setup.scale = 100
+
+
+def paginate(sheet: Worksheet) -> None:
+    """按列宽拆分长方案记录，控制行高，确保每页都有完整三列和表头。"""
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.scale = None
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.print_title_rows = "1:1"
+    sheet.freeze_panes = "A2"
+    sheet.column_dimensions["C"].width = 97
+    content = str(sheet["C2"].value)
+    chunks = [content[i : i + 460] for i in range(0, len(content), 460)]
+    if len(chunks) > 1:
+        sheet.insert_rows(3, len(chunks) - 1)
+    for index, chunk in enumerate(chunks, 2):
+        if index > 2:
+            sheet.cell(index, 1, "方案（续）")
+            sheet.cell(index, 2, f"{index - 1} / {len(chunks)}")
+        cell = sheet.cell(index, 3)
+        cell.value = chunk
+        cell.data_type = "s"
+    for index, row in enumerate(sheet, 1):
+        for cell in row:
+            cell.font = Font(name="Noto Sans CJK SC", size=10, bold=index == 1)
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
+        lines = max(
+            _wrapped_lines(cell.value, sheet.column_dimensions[cell.column_letter].width)
+            for cell in row
+        )
+        sheet.row_dimensions[index].height = min(405, lines * 17 + 10)

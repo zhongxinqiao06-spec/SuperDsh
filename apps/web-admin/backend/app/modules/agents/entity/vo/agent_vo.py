@@ -46,6 +46,8 @@ class AgentInput(AgentInputBase):
     skillPolicy: SkillPolicyInput | None = None
     published: bool
     version: int | None = Field(default=None, ge=1)
+    # 只在产品预置保存时使用，独立于管理员本人资源的编辑版本。
+    presetRevision: int | None = Field(default=None, ge=0)
 
     @field_validator("name", "instructions")
     @classmethod

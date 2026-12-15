@@ -175,6 +175,13 @@ def preview_interaction(
 ) -> tuple[bytes, dict[str, object]]:
     """预览仅在内存重建，绝不写包。不提供审批所需的完整质量报告。"""
     item = space.get(ref, "interaction")
+    if "program" in item:
+        from toolkits.studio_chat.program_candidate import reopen
+
+        _, archive, source, report = reopen(space, item)
+        if report["sha256"] != expected:
+            raise DomainError(409, "程序候选摘要不匹配")
+        return archive, source
     _, archive, source, report = _assemble(space, cast(dict[str, object], item["request"]), None)
     if report["sha256"] != item["sha256"] or report["sha256"] != expected:
         raise DomainError(409, "漫游包摘要不匹配")
@@ -186,6 +193,10 @@ def audit_interaction(
 ) -> tuple[dict[str, object], bytes, dict[str, object], dict[str, object]]:
     """审图、准备与批准执行时均重新生成离线包，不加载或解压外部压缩文件。"""
     item = space.get(ref, "interaction")
+    if "program" in item:
+        from toolkits.studio_chat.program_candidate import reopen
+
+        return reopen(space, item)
     result = _assemble(space, cast(dict[str, object], item["request"]), directory)
     if result[3]["sha256"] != item["sha256"]:
         raise DomainError(409, "交互作品摘要已变化，请重新生成并核对")

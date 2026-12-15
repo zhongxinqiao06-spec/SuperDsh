@@ -5,9 +5,11 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import bootstrap
+from conftest import bootstrap, upgrade_database
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.infrastructure.configuration import Settings
 from app.infrastructure.crypto import CredentialCipher
@@ -116,6 +118,59 @@ async def test_actual_lifespan_reads_file_restarts_and_updates_default(
                     assert response.status_code == 200
                     assert response.json()["default"]["modelId"] == "synthetic-chat"
                     assert "synthetic-secret" not in response.text
+
+
+@pytest.mark.parametrize("choice", ["startup-other", None])
+async def test_saved_chat_default_survives_startup_sync(
+    platform: tuple[FastAPI, AsyncClient], choice: str | None
+) -> None:
+    """管理页选择或清空后，下一轮启动同步保留平台两张默认表及修订。"""
+    app, client = platform
+    await bootstrap(client)
+    seed = configuration()
+    await service(app).synchronize(seed)
+    response = await client.put(
+        "/api/admin/models/defaults/chat", json={"configurationId": choice, "revision": 1}
+    )
+    assert response.status_code == 200, response.text
+    await service(app).synchronize(seed)
+    async with app.state.database.sessions() as session:
+        dao = ModelDao(session)
+        saved = await dao.capability_default("chat")
+        assert saved and saved.revision == 2 and saved.admin_managed
+        assert saved.configuration_id == choice
+        projected = await dao.default("global")
+        if choice:
+            assert projected and projected.model_id == "synthetic-other"
+        else:
+            assert projected is None
+
+
+@pytest.mark.parametrize("platform_configuration", ["e49b3ac2158e"], indirect=True)
+async def test_existing_chat_default_is_preserved_on_upgrade(
+    platform_configuration: Settings,
+) -> None:
+    """已部署库没有来源标记，保留原聊天选择，不接管其他业务的启动默认值。"""
+    engine = create_async_engine(platform_configuration.database_url)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO model_capability_defaults (capability, revision) "
+                    "VALUES ('chat', 7), ('image.generate', 9)"
+                )
+            )
+        await upgrade_database(platform_configuration.database_url)
+        async with engine.connect() as conn:
+            result = await conn.execute(
+                text(
+                    "SELECT capability, revision, admin_managed, configuration_id "
+                    "FROM model_capability_defaults ORDER BY capability"
+                )
+            )
+            assert result.all() == [("chat", 7, True, None), ("image.generate", 9, False, None)]
+    finally:
+        await engine.dispose()
 
 
 async def test_multimodal_startup_defaults_reach_catalog_and_tool_bindings_after_restart(

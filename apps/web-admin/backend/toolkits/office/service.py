@@ -6,7 +6,7 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.infrastructure.errors import DomainError
 from app.modules.identity.entity.bo.models import Account
@@ -201,6 +201,13 @@ class OfficeService:
             root = Path(root_name)
             payload: dict[str, object] = {
                 "implementation": implementation,
+                # 只对办公创作包签发的工具启用增强检查，保持旧会话和通用工具契约。
+                "officeCreation": context.get("toolResourceId")
+                == str(
+                    uuid5(
+                        NAMESPACE_URL, f"{account.user_id}:starbridge-office-chat:{implementation}"
+                    )
+                ),
                 "operation": phase,
                 "inputRoot": str(root),
                 "sources": await self._stage(sources, root),

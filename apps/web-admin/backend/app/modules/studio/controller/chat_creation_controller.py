@@ -117,6 +117,12 @@ async def capabilities(request: Request, account: User) -> dict[str, object]:
     return await _service(request).capabilities(account)
 
 
+@router.post("/tools/refresh")
+async def refresh_tools(request: Request, account: User) -> dict[str, int]:
+    """确认更新本人对话创作工具。工具与版本只来自服务端预置包。"""
+    return await _service(request).refresh_tools(account)
+
+
 @router.post("/threads")
 async def create(body: CreateChatThread, request: Request, account: User) -> dict[str, object]:
     """只创建专属线程，发送消息由调用方另行提供稳定操作号。"""

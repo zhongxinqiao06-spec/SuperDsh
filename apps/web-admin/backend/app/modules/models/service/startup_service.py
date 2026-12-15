@@ -164,6 +164,9 @@ class StartupModelService:
 
     async def _default(self, dao: ModelDao, capability: str, identifier: str | None) -> None:
         row = await dao.capability_default(capability)
+        # 管理员显式清空也是已接管的选择。启动同步不得恢复旧默认或改动双向投影。
+        if row is not None and row.admin_managed:
+            return
         if row is None:
             row = ModelCapabilityDefaultRow(capability=capability, revision=0)
             dao.add(row)

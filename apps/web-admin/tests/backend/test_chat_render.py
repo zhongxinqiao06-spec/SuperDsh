@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from studio_chat_render_live import save, seed
 from studio_director_live import login_creator
-from test_chat_creation import BASE, chat_enabled, configure  # noqa: F401
+from test_chat_creation import BASE, configure_flash
 
 from app.infrastructure.errors import DomainError
 from toolkits.studio_chat.background_render import build_recipe, cache_space
@@ -45,15 +45,12 @@ async def _status(client: AsyncClient, url: str, state: str) -> dict:
             await asyncio.sleep(0.2)
 
 
-async def test_resume_and_publish(
-    chat_enabled: None,  # noqa: F811 - pytest 注入专属测试配置
-    platform: tuple[FastAPI, AsyncClient],
-) -> None:
+async def test_resume_and_publish(platform: tuple[FastAPI, AsyncClient]) -> None:
     app, client = platform
     await bootstrap(client)
     services = app.state.services
     media = services.media_jobs
-    await configure(app, "https://example.com/v1", "test-flash", "unused-synthetic")
+    await configure_flash(app)
     await media.close()
     with patch.object(services.studio_chat.models, "require_current", return_value="selected"):
         sid, walk = await seed(app, client, PROJECT)
@@ -155,8 +152,17 @@ async def test_resume_and_publish(
         assert fresh["ref"] == ready["ref"]
         candidates = (await client.get(base)).json()["candidates"]
         assert [c.get("baseRevision") for c in candidates if c["ref"] == fresh["ref"]] == [1]
-        with patch.object(services, "studio_chat", None):
-            assert (await client.get(url)).status_code == 200
+        # 管理员取消默认模型后，历史进度与已交付的文件仍可由本人读取。
+        defaults = (await client.get("/api/admin/models/configurations")).json()["defaults"]
+        current = next(item for item in defaults if item["capability"] == "chat")
+        cleared = await client.put(
+            "/api/admin/models/defaults/chat",
+            json={"configurationId": None, "revision": current["revision"]},
+        )
+        assert cleared.status_code == 200, cleared.text
+        assert (await client.get(BASE + "/capabilities")).json() == {"enabled": False}
+        assert (await client.get(url)).status_code == 200
+        assert (await client.get(path + "page")).content == html
         await login_creator(client)
         assert (await client.get(url)).status_code == 404
         assert (await client.get("/api/studio/jobs?kind=chat_render")).json()["total"] == 0

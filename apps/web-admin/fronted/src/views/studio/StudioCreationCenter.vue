@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, onMounted, onScopeDispose } from 'vue'
+import { computed } from 'vue'
+import { useCreationSettings } from '@/composables/products/use-creation-settings'
+import { useResource } from '@/composables/use-resource'
 import { chatApi } from '@/api/studio/chat-api'
 import { RouterLink } from 'vue-router'
 import AppIcon from '@/components/base/AppIcon.vue'
@@ -11,13 +13,15 @@ import { studioArtwork as art } from '@/utils/website/studio-showcase'
 const auth = useAuthStore()
 const writable = computed(() => auth.can('studio.projects.write'))
 const { tr } = usePreferences()
-const chatEnabled = ref(false)
-const controller = new AbortController()
-onScopeDispose(() => controller.abort())
-onMounted(async () => {
-  if (!writable.value) return
-  const caps = await chatApi.capabilities(controller.signal).catch(() => null)
-  chatEnabled.value = Boolean(caps?.enabled && caps.delivery)
+const capabilities = useResource((signal) =>
+  writable.value ? chatApi.capabilities(signal) : Promise.resolve(null),
+)
+const chatEnabled = computed(() => {
+  const caps = capabilities.data.value
+  return !capabilities.error.value && caps?.enabled && caps.delivery
+})
+useCreationSettings(() => {
+  if (writable.value) void capabilities.reload()
 })
 const standard = [
   {

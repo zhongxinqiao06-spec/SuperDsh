@@ -121,6 +121,26 @@ class IdentityService:
         async with self.repository.transaction() as tx:
             return not await tx.users()
 
+    async def resource_managers(self, product: Product) -> list[Account]:
+        """启动预装只查询具备产品资源管理权限的账号，不遍历普通成员。"""
+        result = []
+        async with self.repository.transaction() as tx:
+            permission = f"products.{product}.resources.manage"
+            roles = [role.id for role in await tx.roles() if permission in role.permissions]
+            if not roles:
+                return []
+            offset = 0
+            while True:
+                users, total = await tx.product_members(roles, "", offset, 100)
+                for user in users:
+                    account = await resolve_account(tx, user)
+                    if account.can_manage_product(product, "resources"):
+                        result.append(account)
+                offset += len(users)
+                if not users or offset >= total:
+                    break
+        return result
+
     async def initialize_admin(
         self, username: str, password: str, display_name: str
     ) -> Account | None:

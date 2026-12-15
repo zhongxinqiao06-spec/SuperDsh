@@ -13,9 +13,7 @@ from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import text
 from studio_director_live import login_creator
-from test_chat_creation import BASE, configure, enable
-
-from app.infrastructure.configuration import Settings
+from test_chat_creation import BASE, configure
 
 
 @pytest.fixture
@@ -25,19 +23,10 @@ def platform_settings() -> dict[str, object]:
 
 
 @pytest.fixture(scope="session")
-def supplied_model() -> tuple[str, str, str]:
+def live_settings() -> tuple[str, str, str]:
     """子进程启动之前清除注入值，不从用户目录读取配置。"""
     model = os.environ.pop("STUDIO_CHAT_MODEL")
     return os.environ.pop("STUDIO_BASE_URL"), model, os.environ.pop("STUDIO_API_KEY")
-
-
-@pytest.fixture
-def live_settings(
-    supplied_model: tuple[str, str, str], platform_configuration: Settings
-) -> tuple[str, str, str]:
-    """按调用方注入的模型名称生成测试专属、无密钥的目标标识。"""
-    enable(platform_configuration, supplied_model[1])
-    return supplied_model
 
 
 async def receipts(app: FastAPI, sid: str) -> list[dict]:
@@ -132,12 +121,16 @@ async def test_flash_session(
     await login_creator(client)
     token = client.headers["Authorization"]
     account = await services.identity.authenticate(token.removeprefix("Bearer "))
+    target = await services.studio_chat.models.check_configuration(account)
+    assert target.model_id == live_settings[1]
     client.headers["Authorization"] = admin
     await grant_studio_points(client, account.user_id, 2000)
     client.headers["Authorization"] = token
     response = await client.post(BASE + "/threads", json={"requestKey": "native-live"})
     assert response.status_code == 200, response.text[:250]
     sid = response.json()["sessionId"]
+    purpose = (await services.conversations.own(account, sid)).source["purpose"]
+    assert purpose == target.purpose(services.studio_chat.package_id)
     url = f"{BASE}/threads/{sid}/runtime"
     started = await client.post(url + "/prepare")
     assert started.is_success, started.text[:240]
@@ -151,7 +144,8 @@ async def test_flash_session(
                 break
             await asyncio.sleep(1)
     print("原生执行端已就绪", flush=True)
-    selected = await services.studio_chat.models.select(account)
+    models = services.studio_chat.models
+    selected = await models.select(account, purpose=purpose)
     blocked = await client.post(
         f"/api/sessions/{sid}/runtime/messages",
         json={
@@ -165,13 +159,15 @@ async def test_flash_session(
     prompt = "请设计一张 720×480 的极简旅行海报，主题是月夜的山湖和远处亮灯的小屋。自主构图和配色，不用文字。请实际调用工作稿和绘图工具生成一张可预览图片，复核后停下，只试稿，不交付。"
     first, image = await turn(app, client, sid, prompt, 0)
     (out / "draft.png").write_bytes(image)
-    assert await services.studio_chat.models.require_current(account, sid) == selected
+    assert await models.require_current(account, sid, purpose=purpose) == selected
     rows = await receipts(app, sid)
     binding = await services.agent_execution.binding.frozen(account, sid)
     mapping = {t["id"]: t.get("logicalId") for t in binding.snapshots}
-    assert len(mapping) == 21
+    assert len(mapping) == len(services.studio_chat.tools.allowed)
     visible = await services.studio_chat.tools.preset_for(account, binding)
-    assert sum(t["kind"] == "tool" for t in visible.snapshots) == 9
+    assert {
+        t["logicalId"] for t in visible.snapshots if t["kind"] == "tool"
+    } == services.studio_chat.tools.allowed_operations
     assert sum(t["kind"] == "skill" for t in visible.snapshots) == 7
     print("首稿", [mapping[r["tool_id"]] for r in rows], flush=True)
     second, update = await turn(
@@ -183,7 +179,7 @@ async def test_flash_session(
     )
     assert first != second and image != update
     (out / "revision.png").write_bytes(update)
-    assert await services.studio_chat.models.require_current(account, sid) == selected
+    assert await models.require_current(account, sid, purpose=purpose) == selected
     original = await client.get(f"{BASE}/threads/{sid}/candidates/{first}/preview")
     assert original.content == image
     client.headers["Authorization"] = admin
@@ -232,7 +228,7 @@ async def test_flash_session(
     (out / "flash-receipts.json").write_text(
         json.dumps(
             {
-                "model": live_settings[1],
+                "model": target.model_id,
                 "selectionVerified": True,
                 "tools": calls,
                 "imageSha256": [hashlib.sha256(b).hexdigest() for b in (image, update)],

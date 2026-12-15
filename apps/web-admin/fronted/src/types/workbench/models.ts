@@ -24,6 +24,8 @@ export interface WorkspaceProject {
 }
 
 export interface WorkspaceSession {
+  /** 由服务器持久用途给出，锁定办公创作专属助手和模型。 */
+  officeCreation?: boolean
   id: string
   connectorId: string
   executorKind?: 'desktop' | 'server-agent'

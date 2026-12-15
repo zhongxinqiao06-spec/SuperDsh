@@ -109,7 +109,9 @@ def perform(payload: dict[str, object], directory: str) -> dict[str, object]:
     plan = record(payload.get("plan"), "方案")
     artifact: Artifact
     if implementation == "spreadsheet_report":
-        artifact = create_workbook(plan, inputs, template)
+        artifact = create_workbook(
+            plan, inputs, template, linked=payload.get("officeCreation") is True
+        )
     elif implementation == "presentation_report":
         artifact = create_presentation(plan, template, images, _knowledge(sources))
     elif implementation == "document_report":
@@ -132,6 +134,10 @@ def perform(payload: dict[str, object], directory: str) -> dict[str, object]:
     output = Path(str(payload["outputRoot"])).resolve()
     if not output.is_dir() or output.is_symlink():
         raise DomainError(422, "成果目录无效")
+    if payload.get("officeCreation") and implementation != "illustration_render":
+        from toolkits.office.editable import check_editable
+
+        artifact.metadata["editable"] = check_editable(artifact.filename, artifact.content)
     (output / artifact.filename).write_bytes(artifact.content)
     metadata: dict[str, object] = {
         "filename": artifact.filename,

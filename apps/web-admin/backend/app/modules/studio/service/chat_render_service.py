@@ -24,6 +24,13 @@ logger = logging.getLogger(__name__)
 RENDERER = "cpu-scene-1"
 
 
+def _render_recipe(space: Workspace, source: dict, seconds: int, fps: int) -> dict:
+    """共享交互制品类型的程序没有可重放的机位，受理前先核验工作稿。"""
+    if source["kind"] == "interaction" and "program" in space.get(source["ref"], "interaction"):
+        raise DomainError(422, "该程序由实时操作驱动，无法用场景机位制作后台短片")
+    return build_recipe(space, source, seconds, fps)
+
+
 def render_view(job: MediaJob) -> dict:
     """任务摘要不传工程、缓存键、模型配置和运行令牌。"""
     p = job.payload
@@ -83,11 +90,11 @@ class ChatRenderService:
         if detail["revision"] != body.revision or detail["lifecycle"] != "active":
             raise DomainError(409, "作品版本已变化或已归档，请刷新")
         try:
-            recipe = await asyncio.to_thread(build_recipe, space, source, body.seconds, body.fps)
+            recipe = await asyncio.to_thread(_render_recipe, space, source, body.seconds, body.fps)
         except ValueError as exc:
             raise DomainError(422, str(exc)) from None
-        recipe.update(renderer=RENDERER, bindingId=binding.id, purpose=self.chat.purpose)
-        await self.chat.authorize(account, sid, binding.id)
+        purpose = await self.chat.authorize(account, sid, binding.id)
+        recipe.update(renderer=RENDERER, bindingId=binding.id, purpose=purpose)
         async with self.db.sessions.begin() as session:
             dao = ChatDao(session)
             thread = await dao.thread(account.user_id, sid, lock=True)
@@ -206,9 +213,11 @@ class ChatRenderService:
             if keys and p.get("checkpoint") != sha(encode([job.id, p["digest"], keys])):
                 keys = []
                 raise DomainError(409, "断点校验失败，继续时将从首帧开始")
+            owner = await identity.get_account(str(job.owner))
+            purpose = await self.chat.authorize(owner, sid, p["bindingId"])
             if (
                 p["recipe"]["renderer"] != RENDERER
-                or p["recipe"]["purpose"] != self.chat.purpose
+                or p["recipe"]["purpose"] != purpose
                 or sha(encode(p["recipe"])) != p["digest"]
             ):
                 raise DomainError(409, "制作环境或方案已变化，请从原候选重新制作")

@@ -124,6 +124,7 @@ def runtime(tmp_path: Path) -> RuntimeFixture:
     lease = AsyncMock()
     lease.check.return_value = True
     process = Mock(workspace=tmp_path)
+    process.refresh_models = AsyncMock()
     process.runtime_defaults = AsyncMock(return_value={"permissionPreset": "synthetic-permission"})
     runner._hosts[OWNER] = RunningHost(
         OWNER,
@@ -209,6 +210,60 @@ async def test_sent_turn_replay_does_not_revalidate_changed_catalog(
     }
     runtime.models.catalog.assert_not_awaited()
     runtime.bridge.request.assert_not_awaited()
+    runtime.process.refresh_models.assert_not_awaited()
+
+
+async def test_model_catalog_refresh_is_shared_and_uses_current_provider_details(
+    runtime: RuntimeFixture,
+) -> None:
+    """同批多个查询、首发和默认项切换复用已确认的目录，改变模型参数须更新。"""
+    refreshed = runtime.process.refresh_models
+    first = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pending() -> None:
+        first.set()
+        await release.wait()
+
+    refreshed.side_effect = pending
+    tasks = [
+        asyncio.create_task(runtime.runner.call(OWNER, "catalog.listModels", {})) for _ in range(4)
+    ]
+    await asyncio.wait_for(first.wait(), 2)
+    runtime.bridge.request.assert_not_awaited()
+    release.set()
+    await asyncio.gather(*tasks)
+    refreshed.assert_awaited_once()
+    config = runtime.models.catalog.return_value
+    config["serverTime"] = "changed"
+    config["default"] = config["platformDefault"]
+    await runtime.runner.call(OWNER, "session.createAndStart", runtime.params)
+    refreshed.assert_awaited_once()
+    config["providers"][0]["models"][0]["contextWindow"] = 65536
+    runtime.params["selections"] = {"model": SELECTION}
+    await runtime.runner.call(OWNER, "session.createAndStart", runtime.params)
+    assert refreshed.await_count == 2
+    # 适配器也会定期读取账号目录，不能只记上次业务请求看到的配置。
+    runtime.runner._hosts[OWNER].gateway.catalog_fingerprint = b"external-change"
+    await runtime.runner.call(OWNER, "catalog.listModels", {})
+    assert refreshed.await_count == 3
+
+
+async def test_failed_refresh_stops_submission_and_retries_on_next_request(
+    runtime: RuntimeFixture,
+) -> None:
+    runtime.process.refresh_models.side_effect = [
+        RuntimeFailure("model_refresh_failed", "失败"),
+        None,
+    ]
+    runtime.params["selections"] = {"model": SELECTION}
+    with pytest.raises(RuntimeFailure, match="失败"):
+        await runtime.runner.call(OWNER, "session.createAndStart", runtime.params)
+    runtime.bridge.request.assert_not_awaited()
+    runtime.store.reserve.assert_not_awaited()
+    await runtime.runner.call(OWNER, "session.createAndStart", runtime.params)
+    assert runtime.process.refresh_models.await_count == 2
+    runtime.store.reserve.assert_awaited_once()
 
 
 async def test_default_never_picks_explicit_reasoning_variant(

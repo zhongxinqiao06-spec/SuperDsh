@@ -15,7 +15,7 @@ from conftest import bootstrap
 from fastapi import FastAPI
 from httpx import AsyncClient
 from studio_director_live import login_creator
-from test_chat_creation import BASE, chat_enabled, configure  # noqa: F401
+from test_chat_creation import BASE, configure_flash
 
 
 @pytest.fixture
@@ -113,12 +113,12 @@ async def save(client: AsyncClient, sid: str, ref: str, title: str) -> dict:
     return saved.json()
 
 
-async def test_render_browser(chat_enabled: None, platform: tuple[FastAPI, AsyncClient]) -> None:  # noqa: F811
+async def test_render_browser(platform: tuple[FastAPI, AsyncClient]) -> None:
     app, client = platform
     client.headers["Origin"] = "http://localhost:5186"
     client.base_url = "http://localhost:5186"
     await bootstrap(client)
-    await configure(app, "https://example.com/v1", "test-flash", "unused-synthetic")
+    await configure_flash(app)
     await login_creator(client)
     out = Path(os.environ["WEB_ADMIN_VALIDATION_DIR"])
     root = Path(os.environ["STUDIO_CHAT_PROJECTS"])

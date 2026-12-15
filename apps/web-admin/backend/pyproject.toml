@@ -37,6 +37,7 @@ dependencies = [
   "httpx2>=2.16.0",
   "tzdata>=2026.6",
   "pypdfium2>=5.15.0",
+  "playwright>=1.56,<2",
 ]
 
 [dependency-groups]
@@ -62,7 +63,7 @@ cache-dir = "../../../.superdsh-work/web-admin-tools/uv-cache"
 extra-build-variables = { superdsh-web-admin = { PYTHONDONTWRITEBYTECODE = "1" } }
 
 [tool.setuptools.package-data]
-"toolkits.studio_chat" = ["assets/*.npz", "assets/*.md"]
+"toolkits.studio_chat" = ["assets/*.npz", "assets/*.md", "assets/*.js", "assets/*.txt"]
 
 [tool.setuptools.packages.find]
 include = ["app*", "toolkits*"]

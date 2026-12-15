@@ -42,7 +42,7 @@ def _shape(faces: np.ndarray) -> Record:
     }
 
 
-def _separation(groups: list[np.ndarray]) -> np.ndarray:
+def surface_separation(groups: list[np.ndarray]) -> np.ndarray:
     """沿空间最长轴递归细分整张面片集合，逐簇求分离下界。重叠或无分离证据时保持未知。"""
     if len(groups) == 1:
         return np.full((1, 1), np.inf)
@@ -87,7 +87,7 @@ def measure_geometry(
     shape = _shape(all_faces)
     scale = float(np.linalg.norm(np.ptp(all_faces.reshape(-1, 3), axis=0)))
     shape["diagonal"] = scale
-    gaps = _separation(groups) / scale
+    gaps = surface_separation(groups) / scale
     # 世界坐标较大时，间距需超出输入 float32 的舍入容差才算分离。
     tolerance = max(1e-5, 12 * np.finfo(np.float32).eps * float(np.abs(all_faces).max()) / scale)
     for index, (row, faces) in enumerate(zip(parts, groups, strict=True)):

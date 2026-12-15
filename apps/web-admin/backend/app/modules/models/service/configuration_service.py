@@ -1,6 +1,6 @@
 """模型连接、能力配置与冻结修订；即时授权与历史执行参数分开处理。"""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -277,6 +277,7 @@ class ConfigurationService:
                 dao.add(row)
             row.configuration_id, row.revision = body.configurationId, row.revision + 1
             if capability == "chat":
+                row.admin_managed = True
                 default = await dao.default("global")
                 selected = (
                     await dao.configuration(body.configurationId) if body.configurationId else None
@@ -339,6 +340,13 @@ class ConfigurationService:
         if management:
             result["overrides"] = overrides
         return result
+
+    async def chat_identities(
+        self, product: Product, *, default_only: bool
+    ) -> Sequence[tuple[str, int, str, int, str]]:
+        """只供宿主解析默认项和旧会话摘要，执行授权另由 resolve 核对。"""
+        async with self.database.sessions() as session:
+            return await ModelDao(session).chat_identities(product, default_only=default_only)
 
     async def catalog(self, account: Account, product: Product | None = None) -> dict[str, object]:
         """执行目录只暴露账号在该产品当前可用的配置。"""

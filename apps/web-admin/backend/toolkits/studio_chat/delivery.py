@@ -24,7 +24,20 @@ def delivery(
     ):
         raise DomainError(409, "候选未通过本轮检查，请先核对并返修")
     video = source["action"] == "video"
-    if source["action"] == "interaction":
+    if source["action"] == "program":
+        from toolkits.studio_chat.program_pack import delivery_source
+
+        parent = report.get("parentRef")
+        if (
+            report.get("browserTested") is not True
+            or report.get("issues") != []
+            or not isinstance(parent, str)
+        ):
+            raise DomainError(409, "需要对当前程序完成独立浏览器试玩")
+        source = delivery_source(source, workspace.preview(parent), report.get("htmlSha256"))
+        name, ext, mime, role = "离线交互程序", "zip", "application/zip", "interaction"
+        notice = "已在独立浏览器执行记录内的操作。下载 HTML 即可离线打开，也可解压程序包后打开 index.html。"
+    elif source["action"] == "interaction":
         name, ext, mime, role = "离线交互包", "zip", "application/zip", "interaction"
         notice = "已核验各机位和离线页面结构，未实测浏览器。解压后在本地打开 index.html。"
     elif video:

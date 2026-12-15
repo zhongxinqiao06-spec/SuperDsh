@@ -35,6 +35,56 @@ async def test_concurrent_responses_are_correlated(process: HarnessProcess) -> N
     assert not process._default_reads
 
 
+async def test_model_refresh_supports_old_adapter_and_correlates_ack(
+    process: HarnessProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    outbound = AsyncMock()
+    monkeypatch.setattr(process, "send", outbound)
+    await process._control({"type": "host-ready"})
+    await process.refresh_models()
+    outbound.assert_awaited_once_with({"type": "refresh-models"})
+    await process._control({"type": "host-ready", "modelRefreshAck": True})
+    request = asyncio.create_task(process.refresh_models())
+    await asyncio.sleep(0)
+    assert outbound.await_args is not None
+    identifier = outbound.await_args.args[0]["id"]
+    await process._control({"type": "models-refreshed", "id": "previous"})
+    assert not request.done()
+    await process._control({"type": "models-refreshed", "id": identifier})
+    await request
+    assert not process._model_refreshes
+
+
+@pytest.mark.parametrize("cause", ["failure", "timeout", "stopped", "cancelled"])
+async def test_model_refresh_does_not_reuse_failed_or_late_receipts(
+    process: HarnessProcess, cause: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await process._control({"type": "host-ready", "modelRefreshAck": True})
+    if cause == "timeout":
+        monkeypatch.setattr(process, "send", AsyncMock(side_effect=TimeoutError))
+    request = asyncio.create_task(process.refresh_models())
+    await asyncio.sleep(0)
+    if cause == "timeout":
+        with pytest.raises(RuntimeFailure, match="未完成"):
+            await request
+    else:
+        identifier = next(iter(process._model_refreshes))
+        message = {"type": "models-refreshed", "id": identifier}
+        if cause == "cancelled":
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+        else:
+            if cause == "stopped":
+                await process.stop()
+            else:
+                await process._control({**message, "error": True})
+            with pytest.raises(RuntimeFailure):
+                await request
+        await process._control({**message})
+    assert not process._model_refreshes
+
+
 async def test_cancel_ignores_late_response(process: HarnessProcess) -> None:
     task = asyncio.create_task(process.runtime_defaults())
     await asyncio.sleep(0)

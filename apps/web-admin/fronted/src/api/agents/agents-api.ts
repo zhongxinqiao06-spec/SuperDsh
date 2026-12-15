@@ -6,6 +6,7 @@ import type {
   AgentDefinition,
   AgentDraft,
   AgentList,
+  AgentPreset,
   AgentReadiness,
   AgentAsset,
   AssetContent,
@@ -28,10 +29,17 @@ export function createAgentsApi(product: Product) {
       }),
     catalog: (signal?: AbortSignal) =>
       request<AgentCatalog>('/admin/agents/catalog', { signal }),
-    save: (draft: AgentDraft, id?: string) =>
+    save: (draft: AgentDraft, id?: string, preset?: AgentPreset) =>
       request<{ agent: AgentDefinition }>(
         `/admin/agents${id ? '/' + encodeURIComponent(id) : ''}`,
-        { method: id ? 'PUT' : 'POST', body: draft },
+        {
+          method: id ? 'PUT' : 'POST',
+          // 只提交打开记录时读到的修订，作用范围和身份始终由服务端判定。
+          body:
+            id && preset?.scope === 'platform'
+              ? { ...draft, presetRevision: preset.revision }
+              : draft,
+        },
       ),
     delete: (id: string) =>
       request(`/admin/agents/${encodeURIComponent(id)}`, { method: 'DELETE' }),

@@ -1,6 +1,6 @@
 """模型持久访问只组织查询，不判断权限或提交事务。"""
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.models.entity.do.model_do import (
@@ -88,6 +88,34 @@ class ModelDao:
 
     async def product_default(self, product: str, capability: str) -> ProductModelDefaultRow | None:
         return await self.session.get(ProductModelDefaultRow, (product, capability))
+
+    async def chat_identities(
+        self, product: str, *, default_only: bool
+    ) -> list[tuple[str, int, str, int, str]]:
+        """单条查询读取可用对话身份。先决定覆盖项再检查可用性，避免无效覆盖意外切换供应商。"""
+        config, connection = ModelConfigurationRow, ModelConnectionRow
+        query = (
+            select(connection.id, connection.revision, config.id, config.revision, config.model_id)
+            .select_from(config)
+            .join(connection, connection.id == config.connection_id)
+            .where(
+                config.capability == "chat",
+                config.enabled.is_(True),
+                connection.enabled.is_(True),
+                connection.credential != "",
+            )
+        )
+        if default_only:
+            override, base = ProductModelDefaultRow, ModelCapabilityDefaultRow
+            preferred = select(override.configuration_id).where(
+                override.product == product, override.capability == "chat"
+            )
+            fallback = select(base.configuration_id).where(base.capability == "chat")
+            query = query.where(
+                config.id == func.coalesce(preferred.scalar_subquery(), fallback.scalar_subquery())
+            )
+        rows = await self.session.execute(query)
+        return [(cid, crev, mid, mrev, model) for cid, crev, mid, mrev, model in rows]
 
     async def capability_defaults(self) -> list[ModelCapabilityDefaultRow]:
         return list((await self.session.scalars(select(ModelCapabilityDefaultRow))).all())

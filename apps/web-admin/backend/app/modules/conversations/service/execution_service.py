@@ -94,9 +94,9 @@ class ExecutionService:
                 raise DomainError(409, f"session capability is unavailable: {identifier}")
 
     async def _release_unsubmitted_default(
-        self, identifier: str, operation: str, signature: str
+        self, identifier: str, operation: str, signature: str, external_id: str | None = None
     ) -> None:
-        # 只处理默认解析在发送之前的确定拒绝；超时、断连及其他未知结果必须保留收据。
+        # 仅回滚原生监督器在发送前明确拒绝的请求。发送结果未知或会话已变化时仍保留收据。
         async with self.conversations.repository.transaction() as dao:
             await dao.lock(identifier)
             receipt = await dao.receipt(identifier, operation)
@@ -108,7 +108,7 @@ class ExecutionService:
                 and current
                 and not current.source.get("historyDeletedAt")
                 and current.status == "starting"
-                and not current.external_session_id
+                and current.external_session_id == external_id
             ):
                 await dao.remove(receipt)
                 current.status = "idle"
@@ -284,20 +284,26 @@ class ExecutionService:
                     account, row.connector_id, method, params
                 )
             except RuntimeFailure as error:
-                if (
-                    native
-                    and create
-                    and error.code
-                    in {
-                        "model_default_invalid",
-                        "model_default_unavailable",
-                        "agent_default_invalid",
-                        "agent_default_unavailable",
-                        "permission_default_invalid",
-                        "permission_default_unavailable",
-                    }
-                ):
-                    await self._release_unsubmitted_default(identifier, operation, signature)
+                # 目录刷新和显式选择校验均先于 DSH 的 reserve，首发、续发都可安全重试。
+                catalog_rejected = error.code in {
+                    "model_refresh_failed",
+                    "model_selection_unavailable",
+                }
+                default_rejected = create and error.code in {
+                    "model_default_invalid",
+                    "model_default_unavailable",
+                    "agent_default_invalid",
+                    "agent_default_unavailable",
+                    "permission_default_invalid",
+                    "permission_default_unavailable",
+                }
+                if native and (catalog_rejected or default_rejected):
+                    await self._release_unsubmitted_default(
+                        identifier,
+                        operation,
+                        signature,
+                        None if create else row.external_session_id,
+                    )
                 raise
             result = record(raw)
             if result.get("ok") is False:

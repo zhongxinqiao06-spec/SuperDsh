@@ -236,6 +236,10 @@ def perform(payload: dict[str, object], directory: str) -> dict[str, object]:
     job = Creation(payload, directory)
     tool = payload["tool"]
     try:
+        if tool == "studio_chat_program":
+            from toolkits.studio_chat.program import program
+
+            return program(job.workspace, job.args)
         if tool == "studio_chat_humanmake":
             from toolkits.studio_chat.humanmake import make_human
 

@@ -1,7 +1,7 @@
 {
   "id": "starbridge.studio-chat",
   "name": "星桥对话创作",
-  "version": "1.19.0",
+  "version": "1.20.0",
   "description": "图像分析、平面修订、可编辑三维曲面、透明叠层、光影水面、装配体运动、逐帧短片、自由漫游与私有交付",
   "license": "MIT",
   "runtime": "python",
@@ -3057,6 +3057,142 @@
           }
         },
         "required": ["ref", "sha256", "timeline"],
+        "additionalProperties": false
+      },
+      "permissions": [
+        "products.entertainment",
+        "studio.projects.read",
+        "studio.projects.write",
+        "sessions.run",
+        "files.read"
+      ],
+      "timeoutSeconds": 60
+    },
+    {
+      "id": "studio_chat_program",
+      "name": "编写并实测离线三维作品",
+      "description": "为游戏、可操作仿真和独立网页编写 Three.js/WebGL/GLSL 程序，分段保存、真实浏览器测试、截图与定向修订。",
+      "guide": "游戏直接使用本工具。首段 write(draftRef,name,code)，后续 write(projectRef,name,code)，每帧更新 window.studioState；test(projectRef,steps)；read/patch 后复测。通过的 interaction_ 可 review。",
+      "mode": "draft",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "write",
+              "read",
+              "patch",
+              "test"
+            ],
+            "description": "write 逐段追加 JS，read 读取一段，patch 定向替换，test 执行操作、截图、复测并生成离线交互候选。"
+          },
+          "draftRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 70,
+            "description": "首次 write 使用刚创建的工作稿引用。"
+          },
+          "projectRef": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 76,
+            "description": "续写、读取、修改、试运行使用最近返回的 program_ 工程引用，也可通过已测 interaction_ 候选恢复工程。"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 26,
+            "description": "write/read 的模块名，英文字母开头，无路径和扩展名。"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32000,
+            "description": "write 纯 JS 源码，共享作用域，预装 THREE r128、Studio、root，不用 import 和 HTML 外壳。"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32000,
+            "description": "read 从哪个字符开始，默认0。"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 26
+                },
+                "old": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 12000
+                },
+                "new": {
+                  "type": "string",
+                  "maxLength": 24000
+                }
+              },
+              "required": [
+                "name",
+                "old",
+                "new"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 16,
+            "description": "patch 传 [{name,old,new}]，old 是原模块中唯一的精确子串，原子替换。"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 24
+                },
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1919
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1079
+                },
+                "ms": {
+                  "type": "integer",
+                  "minimum": 60,
+                  "maximum": 3200
+                },
+                "expect": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32
+                }
+              },
+              "required": [
+                "ms",
+                "expect"
+              ],
+              "additionalProperties": false
+            },
+            "minItems": 1,
+            "maxItems": 6,
+            "description": "test 数组，每步 {key,ms,expect} 按键或 {x,y,ms,expect} 点击。key 可用 + 组合最多三个同时按下的键。expect 为 window.studioState 中应变化的状态字段。总时长≤9000毫秒。"
+          }
+        },
+        "required": [
+          "action"
+        ],
         "additionalProperties": false
       },
       "permissions": [

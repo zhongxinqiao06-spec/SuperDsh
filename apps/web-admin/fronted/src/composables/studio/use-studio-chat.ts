@@ -3,6 +3,7 @@ import { useRouter } from 'vue-router'
 import { conversationApi } from '@/api/workbench/conversation-api'
 import { chatApi } from '@/api/studio/chat-api'
 import { useAuthStore } from '@/store/modules/auth-store'
+import { useCreationSettings } from '@/composables/products/use-creation-settings'
 import type {
   Candidate,
   ChatDetail,
@@ -43,6 +44,7 @@ export function useStudioChat(initial: string, workId: string) {
     snapshot = ref<SessionSnapshot | null>(null)
   const recent = ref<ChatSummary[]>([]),
     writable = ref(false),
+    unavailable = ref(''),
     loading = ref(true)
   const text = ref(''),
     file = ref<File>(),
@@ -86,7 +88,11 @@ export function useStudioChat(initial: string, workId: string) {
   const busy = computed(() => Boolean(progress.value) || loading.value)
   const locked = computed(
     () =>
-      busy.value || running.value || Boolean(pending.value) || !writable.value,
+      busy.value ||
+      running.value ||
+      Boolean(pending.value) ||
+      !writable.value ||
+      Boolean(unavailable.value),
   )
   const messages = computed(() =>
     (snapshot.value?.timeline.items ?? [])
@@ -235,22 +241,58 @@ export function useStudioChat(initial: string, workId: string) {
       report(e)
     }
   }
+  async function readRecent() {
+    try {
+      const result = await chatApi.recent(signal)
+      if (active()) recent.value = result.items
+    } catch (e) {
+      report(e)
+    }
+  }
+  let accessSeq = 0
+  // 仅空白创作页跟随新默认。已有会话继续使用历史绑定，草稿、附件和作品均不重建。
+  async function checkAccess() {
+    if (!active() || sid.value || workId || progress.value) return
+    const request = ++accessSeq
+    const current = () =>
+      request === accessSeq && active() && !sid.value && !progress.value
+    try {
+      const caps = await chatApi.capabilities(signal)
+      if (!current()) return
+      if (!caps.enabled || !caps.delivery) {
+        unavailable.value = '当前账号暂时无法开始对话创作，请稍后重新同步。'
+        return
+      }
+      unavailable.value = ''
+      if (!writable.value || loading.value) {
+        writable.value = true
+        await readRecent()
+      }
+    } catch {
+      if (current())
+        unavailable.value = '暂时无法核对创作权限，请稍后重新同步。'
+    }
+  }
+  useCreationSettings(initial || workId ? undefined : () => void checkAccess())
   async function init() {
     loading.value = true
     error.value = ''
     try {
+      if (!workId && !sid.value) {
+        await checkAccess()
+        return
+      }
       if (workId) {
         const work = await chatApi.work(workId, signal)
+        if (!active()) return
         sid.value = work.threadId
         apply(work)
         if (work.lifecycle === 'archived' || !auth.can('studio.projects.write'))
           return
       }
-      const caps = await chatApi.capabilities(signal)
-      if (!caps.enabled || !caps.delivery)
-        throw new Error('当前账号未开通对话创作或保存权限。')
+      if (!auth.can('studio.projects.write') || !auth.can('files.write'))
+        throw new Error('当前账号没有创作或保存权限。')
       writable.value = true
-      recent.value = (await chatApi.recent(signal)).items
       if (sid.value) {
         await sync()
         if (
@@ -261,6 +303,7 @@ export function useStudioChat(initial: string, workId: string) {
         )
           history.value = detail.value.versions[0]!.id
       }
+      if (active()) await readRecent()
     } catch (e) {
       report(e)
     } finally {
@@ -504,7 +547,7 @@ export function useStudioChat(initial: string, workId: string) {
     loading,
     text,
     file,
-    error,
+    error: computed(() => unavailable.value || error.value),
     progress,
     title,
     history,

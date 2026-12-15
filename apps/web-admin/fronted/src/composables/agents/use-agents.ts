@@ -1,13 +1,16 @@
 import { useCurrentProduct } from '@/composables/console/use-current-product'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { createAgentsApi } from '@/api/agents/agents-api'
 import { loadPreparedAgentResources } from '@/store/modules/agent-resources'
 import { stageAgentTrial } from '@/api/workbench/trial'
 import { useResource } from '@/composables/use-resource'
 import { useMutation } from '@/composables/use-mutation'
+import { useCreationSettings } from '@/composables/products/use-creation-settings'
 import { useAuthStore } from '@/store/modules/auth-store'
 import { agentDraft } from '@/utils/agents/agent-drafts'
+import { presetImpact, presetLabel } from '@/utils/agents/agent-preset'
 import { agentFieldIssue } from '@/utils/agents/editor-validation'
 import type {
   AgentDefinition,
@@ -57,6 +60,35 @@ export function useAgents() {
       null,
     )
   const originalDraft = ref('')
+  let active = true
+  onScopeDispose(() => {
+    active = false
+  })
+  /** 列表直接发布和编辑撤回都可能改变平台默认配置，确认期间不得跨账号或跨页面继续。 */
+  async function confirmDistribution(
+    agent: AgentDefinition,
+    published: boolean,
+  ) {
+    const preset = agent.preset
+    if (preset?.scope !== 'platform' || (!published && !preset.active))
+      return true
+    const generation = auth.generation
+    const confirmed = await ElMessageBox.confirm(
+      `「${agent.name}」${presetImpact(preset, published)}`,
+      presetLabel(preset),
+      {
+        confirmButtonText: published ? '确认下发' : '确认撤回',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    ).then(
+      () => true,
+      () => false,
+    )
+    return (
+      confirmed && active && generation === auth.generation && allowed.value
+    )
+  }
   const dirty = computed(
     () =>
       Boolean(editing.value) && JSON.stringify(draft) !== originalDraft.value,
@@ -68,6 +100,13 @@ export function useAgents() {
   async function reload(): Promise<void> {
     await Promise.all([resource.reload(), catalog.reload()])
   }
+  const notify = useCreationSettings(
+    product === 'entertainment'
+      ? () => {
+          if (active && allowed.value && !mutation.busy.value) void reload()
+        }
+      : undefined,
+  )
   watch([page, pageSize, search], () => {
     void resource.reload()
   })
@@ -107,6 +146,13 @@ export function useAgents() {
       return
     }
     if (
+      value !== 'new' &&
+      !draft.published &&
+      !(await confirmDistribution(value, false))
+    )
+      return
+    if (value !== editing.value) return
+    if (
       await mutation.run(() =>
         agentsApi.save(
           {
@@ -122,9 +168,11 @@ export function useAgents() {
               .filter(Boolean),
           },
           value === 'new' ? undefined : value.id,
+          value === 'new' ? undefined : value.preset,
         ),
       )
     ) {
+      if (value !== 'new' && value.preset?.scope === 'platform') notify()
       editing.value = null
       await reload()
     }
@@ -149,8 +197,13 @@ export function useAgents() {
   async function publish(agent: AgentDefinition): Promise<void> {
     const value = agentDraft(agent)
     value.published = !agent.published
-    if (await mutation.run(() => agentsApi.save(value, agent.id)))
+    if (!(await confirmDistribution(agent, value.published))) return
+    if (
+      await mutation.run(() => agentsApi.save(value, agent.id, agent.preset))
+    ) {
+      if (agent.preset?.scope === 'platform') notify()
       await resource.reload()
+    }
   }
   async function trial(agent: AgentDefinition): Promise<void> {
     if (product !== 'office' || !agent.published || !auth.can('sessions.run'))

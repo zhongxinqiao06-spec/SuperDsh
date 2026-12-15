@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.integrations.dsh.bridge import RuntimeBridge
-from app.integrations.dsh.gateway import ModelGateway
+from app.integrations.dsh.gateway import ModelGateway, model_fingerprint
 from app.integrations.dsh.process import HarnessProcess
 from app.integrations.dsh.process_identity import machine_identity, process_is_alive
 from app.integrations.dsh.protocol import Fields, Json, RuntimeFailure, fields
@@ -44,6 +44,32 @@ class RunningHost:
     monitor: asyncio.Task[None] | None = None
     available: bool = False
     tools: dict[str, Fields] = field(default_factory=dict)
+    _catalog_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _catalog_keys: dict[Product, tuple[bytes, bytes]] = field(default_factory=dict)
+
+    async def model_catalog(
+        self, product: Product, configuration: Fields, params: Fields
+    ) -> Fields:
+        """同一 Host 的并发查询共用一次更新；每次选择仍读取真实的引擎目录。"""
+        # 产品可见子集与回环网关提供的账号全集不一定相同。独立记录两个摘要，
+        # 兼容 Host 自己定时刷新后管理员又恢复原配置的情况。
+        fingerprint = model_fingerprint(configuration)
+        try:
+            async with asyncio.timeout(16), self._catalog_lock:
+                if not self.available:
+                    raise RuntimeFailure("runtime_disconnected", "运行端已关闭")
+                if self._catalog_keys.get(product) != (
+                    fingerprint,
+                    self.gateway.catalog_fingerprint,
+                ):
+                    await self.process.refresh_models()
+                    self._catalog_keys[product] = (fingerprint, self.gateway.catalog_fingerprint)
+        except TimeoutError as error:
+            raise RuntimeFailure(
+                "model_refresh_failed", "运行端模型目录更新繁忙，请重试"
+            ) from error
+        query = {k: v for k, v in params.items() if k != "_starbridgeProduct"}
+        return fields(await self.bridge.request("catalog.listModels", query))
 
 
 class RuntimeSupervisor:
@@ -331,17 +357,15 @@ class RuntimeSupervisor:
         product: Product = (
             "entertainment" if params.get("_starbridgeProduct") == "entertainment" else "office"
         )
+        selection = ModelSelectionService(self.models, run.model_catalog)
         if method == "catalog.listModels":
-            catalog = fields(await run.bridge.request(method, params))
-            return await ModelSelectionService(self.models).annotate(owner, catalog, product)
+            return await selection.list_models(owner, params, product)
         if method == "catalog.listPermissions":
             return await PermissionSelectionService().catalog(run.bridge, run.process)
         if method == "session.updateSelections":
             params = dict(params)
             params.pop("_starbridgeProduct", None)
-            await ModelSelectionService(self.models).validate_explicit(
-                owner, params, run.bridge, product
-            )
+            await selection.validate_explicit(owner, params, product)
         if method not in {"session.createAndStart", "session.startTurn"}:
             return await run.bridge.request(method, params)
         identifier, session = params.get("clientMessageId"), params.get("sessionId")
@@ -366,20 +390,13 @@ class RuntimeSupervisor:
             return prior
         if method == "session.createAndStart":
             # 摘要基于原始请求；默认值变化不能重发已经完成或结果未知的执行。
-            command = await ModelSelectionService(self.models).apply_default(
-                owner,
-                command,
-                run.bridge,
-                product,
-            )
+            command = await selection.apply_default(owner, command, product)
             command = await AgentSelectionService().apply_default(command, run.bridge)
             command = await PermissionSelectionService().apply_default(
                 command, run.bridge, run.process
             )
         else:
-            await ModelSelectionService(self.models).validate_explicit(
-                owner, command, run.bridge, product
-            )
+            await selection.validate_explicit(owner, command, product)
         created, prior = await self.store.reserve(owner, receipt, digest)
         if not created:
             return prior

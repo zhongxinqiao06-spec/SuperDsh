@@ -137,6 +137,21 @@
       }
     },
     {
+      "key": "studio_chat_program",
+      "kind": "tool",
+      "logicalId": "studio_chat_program",
+      "product": "entertainment",
+      "name": "编写并实测离线三维作品",
+      "description": "为游戏、可操作仿真和独立网页编写 Three.js/WebGL/GLSL 程序，分段保存、真实浏览器测试、截图与定向修订。",
+      "enabled": true,
+      "published": false,
+      "settings": {},
+      "implementation": {
+        "sourceId": "starbridge.studio-chat",
+        "toolId": "studio_chat_program"
+      }
+    },
+    {
       "key": "studio_chat_interaction",
       "kind": "tool",
       "logicalId": "studio_chat_interaction",
@@ -275,10 +290,10 @@
       "logicalId": "ship-interactive",
       "product": "entertainment",
       "name": "交互场景交付",
-      "description": "用同一三维场景生成自由漫游、机位巡游、对照及可选短片的离线作品。",
+      "description": "区分程序作品与普通漫游。按玩法测试程序，或用同一三维场景生成自由漫游、机位巡游、对照及可选短片的离线作品。",
       "enabled": true,
       "published": false,
-      "instructions": "用户需要离线自由漫游、多机位浏览或自动巡游时使用。先构建三维原稿，后续用 studio_chat_scene 的 patch 只改 camera。保留同一 draftRef、物体、灯光、材质和时刻。每个机位对应不同实际投影，逐一核对可见性、覆盖面积和遮挡。不要用同图裁切冒充换机位。\n调用 studio_chat_interaction，传 action=interaction、单行纯文字 title、原生数组 views，每项包含唯一名称 name 和实际 image_ 引用 ref。首项为初始机位，选 2 至 12 个视角，名称 1 至 40 字符。需要短片时附同源 movieRef，即 video_ 引用。拒绝路径、外部链接、HTML 和用户脚本。自由漫游自动从首机位与场景的三角形和运动绑定生成。无需另传几何或开关。实时画面近似显示运动、光色和效果，细节请对照离线渲染的机位图。图片和视频合计不超过 35 MiB，离线页面不超过 48 MiB。超限时保留至少两个机位，酌情降低分辨率或减少面数。\n用交互候选的 interaction_ 引用和 ZIP 摘要进入复核。若需要自由漫游，检查 hasRoam 和复核的 triangles。静态检查仅覆盖模板、几何和媒体，不宣称浏览器已实测。交付仍须确认。未生成 ZIP 时只能说明进度，不把某一机位当成交互作品。\n离线漫游用软件光栅器，保留最近四层透明片元，粒子和镜面一同参与遮挡。移动时降低采样，停止后恢复细节。F 开关漫游，WASD 移动，Q/E 升降，R 复位。启用动画时按 P 定格或继续。以实测浏览器和实际视点核对细节，不能承诺碰撞、固定帧率或与离线成片逐像素一致。",
+      "instructions": "用户要实际玩法、独立程序或可编程场景时，以 studio_chat_program 写入原创 JS，运行真实控件，比较前后截图和状态，按故障模块局部返修。在用户只需要离线自由漫游、多机位浏览或自动巡游时使用以下流程。先构建三维原稿，后续用 studio_chat_scene 的 patch 只改 camera。保留同一 draftRef、物体、灯光、材质和时刻。每个机位对应不同实际投影，逐一核对可见性、覆盖面积和遮挡。不要用同图裁切冒充换机位。\n调用 studio_chat_interaction，传 action=interaction、单行纯文字 title、原生数组 views，每项包含唯一名称 name 和实际 image_ 引用 ref。首项为初始机位，选 2 至 12 个视角，名称 1 至 40 字符。需要短片时附同源 movieRef，即 video_ 引用。拒绝路径、外部链接、HTML 和用户脚本。自由漫游自动从首机位与场景的三角形和运动绑定生成。无需另传几何或开关。实时画面近似显示运动、光色和效果，细节请对照离线渲染的机位图。图片和视频合计不超过 35 MiB，离线页面不超过 48 MiB。超限时保留至少两个机位，酌情降低分辨率或减少面数。\n用交互候选的 interaction_ 引用和 ZIP 摘要进入复核。若需要自由漫游，检查 hasRoam 和复核的 triangles。静态检查仅覆盖模板、几何和媒体，不宣称浏览器已实测。交付仍须确认。未生成 ZIP 时只能说明进度，不把某一机位当成交互作品。\n离线漫游用软件光栅器，保留最近四层透明片元，粒子和镜面一同参与遮挡。移动时降低采样，停止后恢复细节。F 开关漫游，WASD 移动，Q/E 升降，R 复位。启用动画时按 P 定格或继续。以实测浏览器和实际视点核对细节，不能承诺碰撞、固定帧率或与离线成片逐像素一致。",
       "requiredToolIds": [
         "studio_chat_scene",
         "studio_chat_interaction",
@@ -405,6 +420,7 @@
         "studio_chat_humanmake",
         "studio_chat_video",
         "studio_chat_interaction",
+        "studio_chat_program",
         "studio_chat_publish"
       ],
       "skillIds": [

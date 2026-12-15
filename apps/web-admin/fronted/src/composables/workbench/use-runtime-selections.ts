@@ -92,6 +92,12 @@ export function useRuntimeSelections(options: {
     record(options.snapshot.value?.state.metadata),
   )
   const actualModel = computed(() => record(metadata.value.modelSelection))
+  // 创作会话的已绑定模型只认实际运行状态，缺失时不能回显当前目录默认项。
+  const sessionModel = computed(() =>
+    typeof actualModel.value.model === 'string'
+      ? actualModel.value.model
+      : undefined,
+  )
   const actualPermission = computed(() =>
     record(metadata.value.permissionPreset),
   )
@@ -99,8 +105,7 @@ export function useRuntimeSelections(options: {
     const model = models.value.find((item) => item.id === modelId.value)
     if (model) return catalogLabel(model)
     if (modelUnavailable.value) return '模型已不可用，请重新选择'
-    if (typeof actualModel.value.model === 'string')
-      return actualModel.value.model
+    if (sessionModel.value !== undefined) return sessionModel.value
     const fallback = models.value.find(
       (item) => item.default && catalogItemEnabled(item),
     )
@@ -232,6 +237,7 @@ export function useRuntimeSelections(options: {
     reasoningId,
     permissionId,
     modelLabel,
+    sessionModel,
     modelUnavailable,
     modelExplicit,
     permissionExplicit,

@@ -67,6 +67,20 @@ def create_presentation(
         for source in sequence(definition.get("sourceIds", []), "来源", 50):
             if str(source) not in (sources or {}):
                 raise DomainError(403, "页面引用了未授权的来源")
+        if definition["kind"] == "story":
+            from toolkits.office.story_art import render_story
+
+            if template:
+                raise DomainError(422, "绘本页使用独立画布，请使用无模板方案")
+            render_story(slide, definition, theme, index, len(definitions), str(plan["title"]))
+            if slide.notes_slide.notes_text_frame is not None:
+                notes = str(definition.get("notes", ""))
+                if definition.get("sourceIds"):
+                    notes += "\n来源：" + ", ".join(
+                        str(v) for v in sequence(definition["sourceIds"], "来源", 50)
+                    )
+                slide.notes_slide.notes_text_frame.text = notes
+            continue
         title_shape = find_text(slide, mapping.get("titleShape"), True) if template else None
         if title_shape is not None:
             title_area = Region(

@@ -127,7 +127,9 @@ it('直接从播放器下载 HTML，全屏和退出不替换 iframe 或增加请
     await toggle!.trigger('click')
     expect(w.text()).toContain('退出全屏')
     await download!.trigger('click')
-    expect(link.mock.instances[0]?.download).toBe('观星台-三维漫游.html')
+    expect(link.mock.instances[0]).toMatchObject({
+      download: '观星台-三维漫游.html',
+    })
     expect(create).toHaveBeenCalledTimes(1)
     await toggle!.trigger('click')
     expect(w.get('iframe').element).toBe(frame)
