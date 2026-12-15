@@ -268,6 +268,41 @@ async def test_chat_tool_refresh_is_explicit_and_keeps_frozen_history(
             for t in preset.snapshots
         )
         previous = await services.conversations.binding(account, sid)
+        # 在旧版本实际生成候选和收据，确保升级后仍按原绑定定位文件。
+        draft_tool = next(t for t in frozen.snapshots if t["id"] == tool_id)
+        draw_tool = next(t for t in frozen.snapshots if t.get("logicalId") == "studio_chat_draw")
+        invoke = services.agent_execution.tools.invoke
+        args = {"title": "旧稿", "brief": "色板", "width": 48, "height": 32}
+        with patch.object(chat.models, "require_current", return_value="selected"):
+            draft = await invoke(account, frozen, draft_tool, "legacy-draft", args, {})
+            draw = await invoke(
+                account,
+                frozen,
+                draw_tool,
+                "legacy-draw",
+                {
+                    "draftRef": draft["structuredContent"]["draftRef"],
+                    "action": "draw",
+                    "spec": {
+                        "width": 48,
+                        "height": 32,
+                        "layers": [
+                            {
+                                "id": "block",
+                                "type": "rect",
+                                "box": [0, 0, 48, 32],
+                                "fill": "#254E78",
+                            }
+                        ],
+                    },
+                },
+                {},
+            )
+        ref = draw["structuredContent"]["ref"]
+        url = f"{BASE}/threads/{sid}"
+        candidate = f"{url}/candidates/{ref}"
+        preview = await client.get(candidate + "/preview")
+        assert preview.status_code == 200 and preview.content.startswith(b"\x89PNG")
 
     # 新建请求不允许隐式更新，失败后可以在更新完成时重用请求号。
     payload = {"requestKey": "new"}
@@ -282,11 +317,60 @@ async def test_chat_tool_refresh_is_explicit_and_keeps_frozen_history(
     assert current["name"] == custom["name"] and current["settings"] == custom["settings"]
     assert current["version"] == custom["version"] + 1
     assert current["implementation"]["version"] == catalog[source]["version"]
+    # 老会话可读、可继续，只复用原版中声明的工具，不能因整个清单升级获得新工具。
+    detail = await client.get(url)
+    assert detail.status_code == 200, detail.text
+    assert [card["ref"] for card in detail.json()["candidates"]] == [ref]
+    stages = detail.json()["toolStages"]
+    assert stages[engine_tool(frozen.id, draw_tool["id"])] == "draw"
+    assert "program" not in stages.values()
+    for suffix in ("/preview", "/media/cover"):
+        image = await client.get(candidate + suffix)
+        assert image.status_code == 200 and image.content == preview.content
+    compatible = await resources.authorize_binding(account, frozen.id)
+    assert compatible == frozen
+    with patch.object(chat.models, "require_current", return_value="selected"):
+        continued = await invoke(
+            account,
+            compatible,
+            draft_tool,
+            "legacy-continue",
+            {**args, "title": "续稿"},
+            {},
+        )
+    assert continued["structuredContent"]["draftRef"]
     assert await services.conversations.binding(account, sid) == previous
     async with resources.repository.transaction() as tx:
         assert (await tx.binding(frozen.id)).snapshots == frozen.snapshots
+
+    # 兼容仅允许精确的历史摘要，伪造版本引用不得通过授权或直接进入执行器。
+    invalid = replace(deepcopy(frozen), id=str(uuid4()))
+    forged = next(t["implementation"] for t in invalid.snapshots if t["id"] == tool_id)
+    forged["digest"] = "0" * 64
+    async with resources.repository.transaction() as tx:
+        await tx.save_binding(invalid)
     with pytest.raises(DomainError) as changed:
-        await resources.authorize_binding(account, frozen.id)
+        await resources.authorize_binding(account, invalid.id)
+    assert changed.value.code == "tool_implementation_changed"
+    with pytest.raises(DomainError) as changed:
+        await services.extensions.execute(account, forged, args, {}, {})
+    assert changed.value.code == "tool_implementation_changed"
+
+    # 未来某个声明变化时，整个兼容清单失效，原会话仍能读历史和候选，不能继续执行。
+    incompatible = deepcopy(catalog[source])
+    incompatible["tools"][0]["permissions"].append("agents.manage")
+    with patch.dict(catalog, {source: incompatible}):
+        with pytest.raises(DomainError) as changed:
+            await resources.authorize_binding(account, frozen.id)
+        assert changed.value.code == "tool_implementation_changed"
+        assert not services.extensions.is_builtin_draft(draft_tool["implementation"])
+        assert (await client.get(url)).json()["candidates"] == detail.json()["candidates"]
+        for suffix in ("/preview", "/media/cover"):
+            assert (await client.get(candidate + suffix)).content == preview.content
+
+    spoofed = {**draft_tool["implementation"], "toolId": program}
+    with pytest.raises(DomainError) as changed:
+        await services.extensions.execute(account, spoofed, args, {}, {})
     assert changed.value.code == "tool_implementation_changed"
 
     response = await client.post(BASE + "/threads", json=payload)
@@ -302,6 +386,11 @@ async def test_chat_tool_refresh_is_explicit_and_keeps_frozen_history(
     disabled = await resources.save(account, "tool", {**current, "enabled": False}, tool_id)
     assert (await client.post(refresh)).status_code == 409
     assert (await resources.get(account, "tool", tool_id)) == disabled
+    for path in (url, candidate + "/preview", candidate + "/media/cover"):
+        assert (await client.get(path)).status_code == 403
+    with pytest.raises(DomainError) as disabled_binding:
+        await resources.authorize_binding(account, frozen.id)
+    assert disabled_binding.value.status == 403
 
 
 async def test_chat_socket_replay(platform: tuple[FastAPI, AsyncClient]) -> None:

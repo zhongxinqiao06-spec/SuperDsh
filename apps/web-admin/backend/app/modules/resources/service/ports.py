@@ -10,7 +10,9 @@ from app.modules.resources.entity.bo.resources import Binding, Resource
 class ImplementationResolver(Protocol):
     """安装来源服务提供不可变实现解析，资源域不访问扩展的内部表。"""
 
-    async def bind(self, account: Account, reference: dict[str, object]) -> dict[str, object]: ...
+    async def bind(
+        self, account: Account, reference: dict[str, object], *, frozen: bool = False
+    ) -> dict[str, object]: ...
 
 
 class ResourceTransaction(Protocol):

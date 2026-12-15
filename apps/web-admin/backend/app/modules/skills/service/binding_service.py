@@ -57,12 +57,21 @@ class AgentBindingService:
         self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.preset_filter: Callable[[Account, Binding], Awaitable[Binding]] | None = None
 
-    async def frozen(self, account: Account, session_id: str) -> Binding:
-        """会话上的 bindingId 是唯一运行资源身份，不能由模型参数替换。"""
+    async def _identifier(self, account: Account, session_id: str) -> str:
         data = await self.conversations.binding(account, session_id)
         identifier = data.get("bindingId") if data else None
         if not isinstance(identifier, str):
             raise DomainError(409, "session has no frozen resource binding")
+        return identifier
+
+    async def history(self, account: Account, session_id: str) -> Binding:
+        """只读历史使用当前会话持久化的绑定，不能用于安装、生成或交付。"""
+        identifier = await self._identifier(account, session_id)
+        return await self.resources.authorize_history(account, identifier, session_id)
+
+    async def frozen(self, account: Account, session_id: str) -> Binding:
+        """会话上的 bindingId 是唯一运行资源身份，不能由模型参数替换。"""
+        identifier = await self._identifier(account, session_id)
         binding = await self.resources.authorize_binding(account, identifier)
         if binding.session_id != session_id:
             raise DomainError(403, "binding belongs to another session")

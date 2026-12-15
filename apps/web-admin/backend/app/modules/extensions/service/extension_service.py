@@ -25,7 +25,12 @@ from app.modules.extensions.entity.vo.extensions import (
 from app.modules.extensions.service.installer import ExtensionInstaller, Installation
 from app.modules.extensions.service.mcp_client import McpClient, schema_digest
 from app.modules.extensions.service.process import entrypoint, run_process, runtime_command
-from app.modules.extensions.service.validation import decode_archive, digest, manifest_definition
+from app.modules.extensions.service.validation import (
+    decode_archive,
+    digest,
+    frozen_builtin_manifest,
+    manifest_definition,
+)
 from app.modules.identity.entity.bo.models import Account
 from app.modules.resources.entity.bo.product_scope import resource_product
 from app.modules.resources.service.ports import ResourceCipher
@@ -360,8 +365,10 @@ class ExtensionService:
                 )
         return result
 
-    async def bind(self, account: Account, reference: dict[str, object]) -> dict[str, object]:
-        """解析不可变工具实现，不返回安装路径和来源凭据。"""
+    async def bind(
+        self, account: Account, reference: dict[str, object], *, frozen: bool = False
+    ) -> dict[str, object]:
+        """仅已冻结的执行链可使用兼容清单，编辑资源和新建绑定必须使用当前版本。"""
         identifier = str(reference.get("sourceId", ""))
         if "agents.manage" not in account.permissions:
             account.require("sessions.run")
@@ -369,7 +376,9 @@ class ExtensionService:
             account.require("agents.manage")
         manifest = self.builtins.get(identifier)
         if manifest:
-            if reference.get("version") != manifest["version"]:
+            if frozen:
+                manifest = frozen_builtin_manifest(manifest, reference)
+            if not manifest or reference.get("version") != manifest["version"]:
                 raise DomainError(
                     409, "内置工具版本已更新，请更新助手工具后重试", "tool_implementation_changed"
                 )
@@ -527,7 +536,9 @@ class ExtensionService:
     def is_builtin_draft(self, reference: dict[str, object]) -> bool:
         """仅平台注册的建议工具可延后至结果采用时确认；第三方自报 draft 不享有该能力。"""
         manifest = self.builtins.get(str(reference.get("sourceId")))
-        if not manifest or manifest.get("version") != reference.get("version"):
+        if manifest:
+            manifest = frozen_builtin_manifest(manifest, reference)
+        if not manifest:
             return False
         tools = manifest.get("tools")
         if not isinstance(tools, list):
@@ -548,7 +559,7 @@ class ExtensionService:
         context: dict[str, object],
     ) -> dict[str, object]:
         """调用方必须先授权会话冻结绑定；这里重新校验来源与声明权限。"""
-        bound = await self.bind(account, reference)
+        bound = await self.bind(account, reference, frozen=True)
         tool = bound["descriptor"]
         assert isinstance(tool, dict)
         permissions = tool["permissions"]

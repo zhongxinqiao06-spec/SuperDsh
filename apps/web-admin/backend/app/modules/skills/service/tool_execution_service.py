@@ -73,7 +73,7 @@ class ToolExecutionService:
         account.require("sessions.read")
         if binding.owner_id != account.user_id:
             raise DomainError(403, "绑定归属不匹配")
-        await self.resources.authorize_binding(account, binding.id)
+        await self.resources.authorize_history(account, binding.id, binding.session_id)
         async with self.repository.transaction() as dao:
             rows = await dao.list(account.user_id, binding.session_id)
         return [

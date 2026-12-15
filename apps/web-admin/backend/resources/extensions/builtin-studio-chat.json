@@ -2,6 +2,25 @@
   "id": "starbridge.studio-chat",
   "name": "星桥对话创作",
   "version": "1.20.0",
+  "frozenToolsets": [
+    {
+      "version": "1.19.0",
+      "digest": "e49964597693ae588540d1dbe5d7640b6c86d0481b699dd439b8d35f56099bb9",
+      "toolIds": [
+        "studio_chat_media",
+        "studio_chat_inspect",
+        "studio_chat_review",
+        "studio_chat_draft",
+        "studio_chat_draw",
+        "studio_chat_repair",
+        "studio_chat_scene",
+        "studio_chat_humanmake",
+        "studio_chat_video",
+        "studio_chat_interaction",
+        "studio_chat_publish"
+      ]
+    }
+  ],
   "description": "图像分析、平面修订、可编辑三维曲面、透明叠层、光影水面、装配体运动、逐帧短片、自由漫游与私有交付",
   "license": "MIT",
   "runtime": "python",

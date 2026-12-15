@@ -932,6 +932,21 @@ class ResourceService:
 
     async def authorize_binding(self, account: Account, binding_id: str) -> Binding:
         """快照冻结不代表永久授权；停用或删除立即影响既有绑定。"""
+        return await self._authorized_binding(account, binding_id, execute=True)
+
+    async def authorize_history(
+        self, account: Account, binding_id: str, session_id: str
+    ) -> Binding:
+        """仅供读取原会话的历史产出。授权仍实时核验，查看收据不要求旧实现可执行。"""
+        account.require("sessions.read")
+        binding = await self._authorized_binding(account, binding_id, execute=False)
+        if binding.session_id != session_id:
+            raise DomainError(403, "binding belongs to another session")
+        return binding
+
+    async def _authorized_binding(
+        self, account: Account, binding_id: str, *, execute: bool
+    ) -> Binding:
         account.require("sessions.run")
         async with self.repository.transaction() as tx:
             binding = await tx.binding(binding_id)
@@ -963,11 +978,16 @@ class ResourceService:
                     raise DomainError(403, "绑定的资源已移出该产品")
                 implementation = snapshot.get("implementation")
                 if (
-                    isinstance(implementation, dict)
+                    execute
+                    and isinstance(implementation, dict)
                     and self.implementations is not None
                     and "sourceVersion" not in implementation
                 ):
-                    await self.implementations.bind(account, implementation)
+                    bound = await self.implementations.bind(account, implementation, frozen=True)
+                    if bound["descriptor"] != snapshot.get("descriptor"):
+                        raise DomainError(
+                            409, "冻结的工具声明已变化，无法执行", "tool_implementation_changed"
+                        )
             return binding
 
     async def execution_configuration(

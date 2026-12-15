@@ -200,7 +200,7 @@ class ChatCreationService:
         items: dict[str, dict] = {}
         stages: dict[str, str] = {}
         if bundle.get("bindingId"):
-            binding = await self.tools.bindings.frozen(account, sid)
+            binding = await self.tools.history(account, sid, str(bundle["bindingId"]))
             names = {x["id"]: x.get("logicalId") for x in binding.snapshots}
             # 运行时工具名每次绑定都不同。仅投影已授权创作阶段，不下发快照或工具参数。
             allowed = self.tools.allowed_operations or frozenset()
@@ -281,8 +281,10 @@ class ChatCreationService:
         candidate = next((row for row in detail["candidates"] if row["ref"] == ref), None)
         if not candidate:
             raise DomainError(404, "未找到本次对话的候选")
-        binding = await self.tools.bindings.frozen(account, sid)
-        return await self.tools.media(account, sid, binding.id, candidate, role)
+        bundle, _ = await self._thread(account, sid)
+        return await self.tools.media(
+            account, sid, str(bundle.get("bindingId") or ""), candidate, role
+        )
 
     async def _thread(self, account: Account, sid: str) -> tuple[dict[str, object], str]:
         _require(account)

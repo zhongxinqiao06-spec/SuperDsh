@@ -163,6 +163,14 @@ class ChatToolService:
             self.models.register_program(account.user_id, marker, target)
         return preset
 
+    async def history(self, account: Account, session_id: str, binding_id: str) -> Binding:
+        """查看旧产出仍需核对本人的创作包、工具来源和原绑定，不加载执行器。"""
+        binding = await self.bindings.history(account, session_id)
+        if not binding_id or binding.id != binding_id:
+            raise DomainError(409, "创作会话已换绑，请重新核对")
+        _check_binding(account, binding, self.allowed)
+        return binding
+
     async def _scope(
         self,
         account: Account,
@@ -170,15 +178,20 @@ class ChatToolService:
         binding_id: str,
         tool: str | None = None,
         resource_id: str | None = None,
+        *,
+        history: bool = False,
     ) -> tuple[Binding, Path, str, str]:
         account.require("products.entertainment")
         account.require("studio.projects.read")
         account.require("files.read")
         purpose = await self.authorize_session(account, session_id, binding_id)
-        binding = await self.bindings.frozen(account, session_id)
-        if binding.id != binding_id or binding.session_id != session_id:
-            raise DomainError(409, "创作会话已换绑，请重新核对")
-        _check_binding(account, binding, self.allowed, tool, resource_id)
+        if history and tool is None and resource_id is None:
+            binding = await self.history(account, session_id, binding_id)
+        else:
+            binding = await self.bindings.frozen(account, session_id)
+            if binding.id != binding_id or binding.session_id != session_id:
+                raise DomainError(409, "创作会话已换绑，请重新核对")
+            _check_binding(account, binding, self.allowed, tool, resource_id)
         root = self.evidence.object_root / account.user_id
         if root.resolve() != root or root.parent != self.evidence.object_root:
             raise DomainError(403, "用户文件目录无效")
@@ -191,7 +204,7 @@ class ChatToolService:
 
     async def preview(self, account: Account, session_id: str, binding_id: str, ref: str) -> bytes:
         """供产品服务读取当前会话的候选、对照稿与裁片。预览不产生正式文件记录。"""
-        _, root, scope, _ = await self._scope(account, session_id, binding_id)
+        _, root, scope, _ = await self._scope(account, session_id, binding_id, history=True)
         data = await asyncio.to_thread(Workspace(root, scope).preview, ref)
         await self.authorize_session(account, session_id, binding_id)
         return data
@@ -202,7 +215,7 @@ class ChatToolService:
         """读取前后复核当前会话的实际绑定。"""
         from app.modules.studio.service.chat_media import candidate_media
 
-        _, root, scope, _ = await self._scope(account, session_id, binding_id)
+        _, root, scope, _ = await self._scope(account, session_id, binding_id, history=True)
         data = await asyncio.to_thread(candidate_media, Workspace(root, scope), candidate, role)
         await self.authorize_session(account, session_id, binding_id)
         return data

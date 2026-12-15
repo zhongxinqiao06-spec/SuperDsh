@@ -19,6 +19,37 @@ def digest(value: object) -> str:
     ).hexdigest()
 
 
+def frozen_builtin_manifest(
+    manifest: dict[str, object], reference: dict[str, object]
+) -> dict[str, object] | None:
+    """只用内置包明确认可的旧清单重建执行视图，不推断版本兼容性或补发新工具。"""
+    if manifest.get("id") != reference.get("sourceId"):
+        return None
+    if manifest.get("version") == reference.get("version"):
+        return manifest
+    releases, tools = manifest.get("frozenToolsets"), manifest.get("tools")
+    if not isinstance(releases, list) or not isinstance(tools, list):
+        return None
+    for release in releases:
+        if not isinstance(release, dict) or release.get("version") != reference.get("version"):
+            continue
+        ids = release.get("toolIds")
+        if (
+            not isinstance(ids, list)
+            or not all(isinstance(key, str) for key in ids)
+            or len(set(ids)) != len(ids)
+            or reference.get("toolId") not in ids
+            or release.get("digest") != reference.get("digest")
+        ):
+            return None
+        # 摘要按旧清单顺序计算，覆盖全部工具的模式、权限、输入约束等。任何差异均拒绝执行。
+        current = {tool["id"]: tool for tool in tools}
+        subset = [current[key] for key in ids if key in current]
+        if len(subset) == len(ids) and digest(subset) == release.get("digest"):
+            return {**manifest, "version": release["version"], "tools": subset}
+    return None
+
+
 def package_path(value: str) -> str:
     """跨平台拒绝绝对、保留、大小写歧义及父目录路径。"""
     parts = value.split("/")

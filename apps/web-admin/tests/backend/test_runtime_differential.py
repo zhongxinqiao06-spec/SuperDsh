@@ -379,6 +379,8 @@ async def test_explicit_creation_is_writable_but_import_requires_takeover(
     native: bool,
 ) -> None:
     service, _ = conversation(False)
+    policy = AsyncMock(return_value=None)
+    service.operation_policy = policy
     dao = AsyncMock(spec=ConversationDao)
     dao.creation.return_value = None
     dao.session.return_value = None
@@ -403,6 +405,7 @@ async def test_explicit_creation_is_writable_but_import_requires_takeover(
         dao, ACCOUNT.user_id, "synthetic-connector", {"sessionId": "synthetic-imported"}
     )
     assert imported.takeover is False
+    policy.assert_awaited_once_with(ACCOUNT, "", "", "create", {}, {})
 
 
 def test_runtime_failure_differential_keeps_stable_redacted_notice() -> None:
